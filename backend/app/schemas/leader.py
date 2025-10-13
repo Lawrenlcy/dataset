@@ -8,9 +8,10 @@ from app.models.leader import LeaderStatus
 
 
 class LeaderApplicationRequest(BaseModel):
-    name: str = Field(min_length=2, max_length=50)
-    id_card: str = Field(min_length=6, max_length=32)
-    bank_account: Optional[str] = Field(default=None, max_length=64)
+    """团长注册申请（简化版）"""
+    name: str = Field(min_length=2, max_length=50, description="团长姓名")
+    id_card: Optional[str] = Field(default="000000000000000000", max_length=32, description="身份证号（可后续完善）")
+    bank_account: Optional[str] = Field(default=None, max_length=64, description="银行账号（可后续完善）")
 
 
 class LeaderRead(BaseModel):

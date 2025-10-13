@@ -255,32 +255,132 @@ export default function LeaderDashboard() {
         </div>
       </header>
 
-      {/* Login Section */}
+      {/* Login/Register Section */}
       {!auth ? (
         <div className="max-w-md mx-auto mt-16">
-          <Panel title="团长登录" headerColor={TOKENS.accentYellow}>
-            <BrutInput
-              label="手机号"
-              value={phone}
-              onChange={setPhone}
-              placeholder="请输入手机号"
-            />
-            <BrutInput
-              label="密码"
-              type="password"
-              value={password}
-              onChange={setPassword}
-              placeholder="请输入密码"
-            />
-            <BrutButton onClick={handleLogin} disabled={loading} className="w-full mb-4">
-              登录
-            </BrutButton>
-            {message && (
-              <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-100 text-sm font-bold`}>
-                {message}
+          {!showRegister ? (
+            <Panel title="团长登录" headerColor={TOKENS.accentYellow}>
+              <BrutInput
+                label="手机号"
+                value={phone}
+                onChange={setPhone}
+                placeholder="请输入手机号"
+              />
+              <BrutInput
+                label="密码"
+                type="password"
+                value={password}
+                onChange={setPassword}
+                placeholder="请输入密码"
+              />
+              <BrutButton onClick={handleLogin} disabled={loading} className="w-full mb-4">
+                登录
+              </BrutButton>
+              <div className="text-center mt-4">
+                <button 
+                  onClick={() => setShowRegister(true)}
+                  className="text-sm font-bold underline hover:text-yellow-600"
+                >
+                  没有账号？点击注册成为团长
+                </button>
               </div>
-            )}
-          </Panel>
+              {message && (
+                <div className={`p-3 mt-4 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-100 text-sm font-bold`}>
+                  {message}
+                </div>
+              )}
+            </Panel>
+          ) : (
+            <Panel title="注册成为团长" headerColor={TOKENS.accentGreen}>
+              <BrutInput
+                label="姓名"
+                value={registerNickname}
+                onChange={setRegisterNickname}
+                placeholder="请输入您的姓名"
+              />
+              <BrutInput
+                label="手机号"
+                value={phone}
+                onChange={setPhone}
+                placeholder="请输入手机号"
+              />
+              <BrutInput
+                label="密码"
+                type="password"
+                value={password}
+                onChange={setPassword}
+                placeholder="请输入密码（至少6位）"
+              />
+              <BrutInput
+                label="确认密码"
+                type="password"
+                value={confirmPassword}
+                onChange={setConfirmPassword}
+                placeholder="请再次输入密码"
+              />
+              <div className={`mb-4 p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-blue-50 text-sm`}>
+                <strong className="block mb-2">注意事项：</strong>
+                <ul className="list-disc list-inside space-y-1">
+                  <li>注册后需要等待管理员审核</li>
+                  <li>审核通过后才能创建拼单活动</li>
+                  <li>请确保手机号真实有效</li>
+                </ul>
+              </div>
+              <BrutButton 
+                onClick={async () => {
+                  if (!registerNickname || !phone || !password) {
+                    setMessage('请填写完整信息');
+                    return;
+                  }
+                  if (password.length < 6) {
+                    setMessage('密码至少6位');
+                    return;
+                  }
+                  if (password !== confirmPassword) {
+                    setMessage('两次密码不一致');
+                    return;
+                  }
+                  setLoading(true);
+                  try {
+                    // 1. 注册用户账号
+                    await authApi.register({ phone, password, nickname: registerNickname });
+                    // 2. 登录
+                    const loginData = await authApi.login(phone, password);
+                    setAuth({ token: loginData.access_token, phone });
+                    // 3. 提交团长申请
+                    await leaderApi.apply({ 
+                      name: registerNickname,
+                      id_card: '000000000000000000'
+                    }, loginData.access_token);
+                    setMessage('已提交注册，等待管理员审核');
+                    setShowRegister(false);
+                    await loadLeaderProfile(loginData.access_token);
+                  } catch (err) {
+                    setMessage(`注册失败: ${err.message}`);
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                disabled={loading} 
+                className="w-full mb-4"
+              >
+                注册
+              </BrutButton>
+              <div className="text-center mt-4">
+                <button 
+                  onClick={() => setShowRegister(false)}
+                  className="text-sm font-bold underline hover:text-yellow-600"
+                >
+                  已有账号？返回登录
+                </button>
+              </div>
+              {message && (
+                <div className={`p-3 mt-4 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-100 text-sm font-bold`}>
+                  {message}
+                </div>
+              )}
+            </Panel>
+          )}
         </div>
       ) : !leaderProfile || leaderProfile.status === 'rejected' ? (
         <div className="max-w-2xl mx-auto mt-8">
@@ -297,28 +397,24 @@ export default function LeaderDashboard() {
               onChange={(v) => setApplyForm({ ...applyForm, name: v })}
               placeholder="请输入您的真实姓名"
             />
-            <BrutInput
-              label="身份证号"
-              value={applyForm.id_card}
-              onChange={(v) => setApplyForm({ ...applyForm, id_card: v })}
-              placeholder="请输入身份证号"
-            />
-            <BrutInput
-              label="银行账号"
-              value={applyForm.bank_account}
-              onChange={(v) => setApplyForm({ ...applyForm, bank_account: v })}
-              placeholder="用于提成结算"
-            />
+            <div className={`mb-4 p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-blue-50 text-sm`}>
+              <strong className="block mb-2">审核说明：</strong>
+              <p>提交申请后，管理员会在1-3个工作日内审核。审核通过后您就可以创建拼单活动了！</p>
+              <p className="mt-1 text-xs text-gray-500">身份证号和银行账号等信息可后续完善</p>
+            </div>
             <BrutButton 
               onClick={async () => {
-                if (!applyForm.name || !applyForm.id_card || !applyForm.bank_account) {
-                  setMessage('请填写完整信息');
+                if (!applyForm.name) {
+                  setMessage('请填写姓名');
                   return;
                 }
                 setLoading(true);
                 try {
-                  await leaderApi.apply(applyForm, auth.token);
-                  setMessage('申请提交成功，请等待管理员审核');
+                  await leaderApi.apply({
+                    name: applyForm.name,
+                    id_card: '000000000000000000'  // 默认值
+                  }, auth.token);
+                  setMessage('已提交申请，请等待管理员审核');
                   await refreshLeaderProfile();
                 } catch (err) {
                   setMessage(`申请失败: ${err.message}`);
