@@ -13,7 +13,7 @@ from app.models.groupbuy import (
     Review,
     TargetType,
 )
-from app.models.leader import Leader
+from app.models.leader import Leader, LeaderStatus
 from app.models.user import User, UserRole
 from app.models.user_level import LevelRule, UserLevel
 
@@ -39,4 +39,5 @@ __all__ = [
     "Alert",
     "AuditLog",
     "TargetType",
+    "LeaderStatus",
 ]

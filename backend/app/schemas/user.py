@@ -39,3 +39,8 @@ class UserRead(UserBase):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class PasswordChange(BaseModel):
+    current_password: constr(min_length=6, max_length=50)  # type: ignore[type-arg]
+    new_password: constr(min_length=6, max_length=50)  # type: ignore[type-arg]

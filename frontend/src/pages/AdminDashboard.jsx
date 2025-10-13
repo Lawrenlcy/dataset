@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, Package, Users, TrendingUp, AlertTriangle, Check, X, ShoppingCart, User, LogOut } from 'lucide-react';
+import { Bell, Package, Users, TrendingUp, AlertTriangle, Check, X, ShoppingCart, User, LogOut, UserCheck } from 'lucide-react';
 import { BrutButton, BrutTag, KpiCard, Panel, BrutInput, TOKENS } from '../components/BrutUI';
-import { groupEventApi, orderApi, authApi } from '../utils/api';
+import { groupEventApi, orderApi, authApi, leaderApi } from '../utils/api';
 
 export default function AdminDashboard() {
   const [auth, setAuth] = useState(null);
@@ -23,10 +23,13 @@ export default function AdminDashboard() {
     weekRevenue: 0,
     lowStockItems: 0,
   });
+  const [leaderApplications, setLeaderApplications] = useState([]);
+  const [showLeaderReview, setShowLeaderReview] = useState(false);
 
   useEffect(() => {
     if (auth?.token) {
       loadEvents();
+      loadLeaderApplications();
     }
   }, [auth]);
 
@@ -43,6 +46,27 @@ export default function AdminDashboard() {
       });
     } catch (err) {
       console.error('加载拼单活动失败:', err);
+    }
+  };
+
+  const loadLeaderApplications = async () => {
+    if (!auth?.token) return;
+    try {
+      const data = await leaderApi.list(auth.token, 'pending');
+      setLeaderApplications(data);
+    } catch (err) {
+      console.error('加载团长申请失败:', err);
+    }
+  };
+
+  const handleLeaderReview = async (leaderId, approved) => {
+    if (!auth?.token) return;
+    try {
+      await leaderApi.review(leaderId, { approved }, auth.token);
+      await loadLeaderApplications();
+      setLoginMessage(`${approved ? '已通过' : '已驳回'}团长申请`);
+    } catch (err) {
+      setLoginMessage(`审核失败: ${err.message}`);
     }
   };
 
@@ -246,13 +270,102 @@ export default function AdminDashboard() {
           <Panel title="快速操作">
             <div className="space-y-3">
               <BrutButton className="w-full" onClick={() => window.location.href = '/leader'}>新增商品</BrutButton>
-              <BrutButton variant="secondary" className="w-full">团长审核</BrutButton>
+              <BrutButton 
+                variant="secondary" 
+                className="w-full"
+                onClick={() => setShowLeaderReview(!showLeaderReview)}
+              >
+                团长审核 {leaderApplications.length > 0 && `(${leaderApplications.length})`}
+              </BrutButton>
               <BrutButton variant="secondary" className="w-full">销量统计</BrutButton>
               <BrutButton variant="secondary" className="w-full">数据导出</BrutButton>
             </div>
           </Panel>
         </div>
       </div>
+
+      {/* Leader Applications Panel */}
+      {showLeaderReview && (
+        <div className="mb-8">
+          <Panel 
+            title="团长申请审核"
+            actions={
+              <BrutButton 
+                variant="secondary" 
+                className="py-2 px-4 text-xs"
+                onClick={() => setShowLeaderReview(false)}
+              >
+                关闭
+              </BrutButton>
+            }
+          >
+            {leaderApplications.length === 0 ? (
+              <div className="text-center py-8 text-gray-500">
+                暂无待审核的团长申请
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {leaderApplications.map(app => (
+                  <div
+                    key={app.id}
+                    className={`p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-white hover:shadow-[6px_6px_0_0_#000] transition-all`}
+                  >
+                    <div className="flex items-start justify-between mb-3">
+                      <div className="flex items-center gap-3">
+                        <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-200`}>
+                          <UserCheck size={24} />
+                        </div>
+                        <div>
+                          <h3 className="font-black text-lg">{app.name}</h3>
+                          <div className="text-sm text-gray-600">
+                            申请人ID: {app.user_id}
+                          </div>
+                        </div>
+                      </div>
+                      <BrutTag color="yellow">待审核</BrutTag>
+                    </div>
+                    
+                    <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-gray-50 mb-3`}>
+                      <div className="grid grid-cols-2 gap-3 text-sm">
+                        <div>
+                          <span className="text-gray-600">身份证号：</span>
+                          <strong>{app.id_card}</strong>
+                        </div>
+                        <div>
+                          <span className="text-gray-600">银行账号：</span>
+                          <strong>{app.bank_account}</strong>
+                        </div>
+                        <div className="col-span-2">
+                          <span className="text-gray-600">申请时间：</span>
+                          <strong>{new Date(app.created_at).toLocaleString()}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <BrutButton
+                        onClick={() => handleLeaderReview(app.id, true)}
+                        className="flex-1"
+                      >
+                        <Check size={16} className="inline mr-2" />
+                        通过申请
+                      </BrutButton>
+                      <BrutButton
+                        variant="secondary"
+                        onClick={() => handleLeaderReview(app.id, false)}
+                        className="flex-1"
+                      >
+                        <X size={16} className="inline mr-2" />
+                        驳回申请
+                      </BrutButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+        </div>
+      )}
 
       {/* Events Table */}
       <Panel title="近期拼单活动">

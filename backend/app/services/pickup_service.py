@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.groupbuy import Commission, GroupEvent, Order, OrderStatus, Pickup
+from app.models.groupbuy import Commission, GroupEvent, Order, OrderStatus, Pickup, PickupPoint
 from app.models.leader import Leader
 
 
@@ -59,4 +59,11 @@ async def verify_pickup(session: AsyncSession, order_id: int, actor_id: int) -> 
     return pickup
 
 
-__all__ = ["verify_pickup", "PickupError"]
+async def list_pickup_points_by_leader(session: AsyncSession, leader_id: int) -> list[PickupPoint]:
+    result = await session.execute(
+        select(PickupPoint).where(PickupPoint.leader_id == leader_id).order_by(PickupPoint.id)
+    )
+    return list(result.scalars().all())
+
+
+__all__ = ["verify_pickup", "PickupError", "list_pickup_points_by_leader"]

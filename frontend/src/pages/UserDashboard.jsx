@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { ShoppingCart, Clock, User, LogOut, Package, ChevronRight } from 'lucide-react';
+import { ShoppingCart, Clock, User, LogOut, Package, ChevronRight, Lock } from 'lucide-react';
 import { BrutButton, BrutTag, Panel, BrutInput, BrutCard, TOKENS } from '../components/BrutUI';
-import { authApi, groupEventApi, orderApi } from '../utils/api';
+import { authApi, groupEventApi, orderApi, userApi } from '../utils/api';
 
 export default function UserDashboard() {
   const [auth, setAuth] = useState(null);
@@ -14,6 +14,19 @@ export default function UserDashboard() {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('wechat');
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [accountMessage, setAccountMessage] = useState('');
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [showJoinModal, setShowJoinModal] = useState(false);
+  const [joinEvent, setJoinEvent] = useState(null);
+  const [joinQty, setJoinQty] = useState(1);
+  const [joinPickup, setJoinPickup] = useState(null);
+  const [pickupOptions, setPickupOptions] = useState([]);
+  const [joinLoading, setJoinLoading] = useState(false);
+  const [joinError, setJoinError] = useState('');
 
   useEffect(() => {
     loadEvents();
@@ -62,6 +75,7 @@ export default function UserDashboard() {
       const data = await authApi.login(phone, password);
       setAuth({ token: data.access_token, phone });
       setMessage('登录成功');
+      setAccountMessage('');
     } catch (err) {
       setMessage(`登录失败: ${err.message}`);
     } finally {
@@ -69,18 +83,81 @@ export default function UserDashboard() {
     }
   };
 
-  const handleJoin = async (eventId) => {
+  const handleJoin = async (event) => {
     if (!auth) {
       setMessage('请先登录');
+      window.alert('请登录后进行参团');
       return;
     }
+    setJoinEvent(event);
+    setJoinQty(1);
+    setJoinPickup(null);
+    setJoinError('');
+    setJoinLoading(true);
     try {
-      await groupEventApi.join(eventId, 1, auth.token);
-      setMessage('参团成功，请前往订单支付');
-      loadOrders();
+      const points = await groupEventApi.getPickupPoints(event.id);
+      setPickupOptions(points);
+      if (points.length === 1) {
+        setJoinPickup(points[0].id);
+      }
     } catch (err) {
-      setMessage(`参团失败: ${err.message}`);
+      setPickupOptions([]);
+      setJoinError(`加载自提点失败: ${err.message}`);
+    } finally {
+      setJoinLoading(false);
+      setShowJoinModal(true);
     }
+  };
+
+  const handleConfirmJoin = async () => {
+    if (!auth || !joinEvent) {
+      setJoinError('请先登录');
+      return;
+    }
+    if (pickupOptions.length > 0 && !joinPickup) {
+      setJoinError('请选择自提点');
+      return;
+    }
+    if (joinQty <= 0) {
+      setJoinError('数量必须大于 0');
+      return;
+    }
+
+    setJoinLoading(true);
+    setJoinError('');
+    try {
+      await groupEventApi.join(joinEvent.id, { qty: joinQty, pickup_point_id: joinPickup }, auth.token);
+      setMessage('参团成功，请前往订单支付');
+      setShowJoinModal(false);
+      setJoinEvent(null);
+      setPickupOptions([]);
+      setJoinQty(1);
+      setJoinPickup(null);
+      await loadOrders();
+      await loadEvents();
+    } catch (err) {
+      setJoinError(err.message);
+    } finally {
+      setJoinLoading(false);
+    }
+  };
+
+  const maxJoinQty = joinEvent
+    ? Math.max(
+        1,
+        Math.min(
+          joinEvent.limit_per_user || 1,
+          Math.max(joinEvent.required_qty - joinEvent.current_qty, 1),
+        ),
+      )
+    : 1;
+
+  const clampJoinQty = (value) => {
+    const numeric = parseInt(value, 10);
+    if (Number.isNaN(numeric) || numeric <= 0) {
+      return 1;
+    }
+    return Math.max(1, Math.min(numeric, maxJoinQty));
   };
 
   const handleShowPayment = (order) => {
@@ -124,6 +201,41 @@ export default function UserDashboard() {
     }
   };
 
+  const handleChangePassword = async () => {
+    if (!auth) {
+      setAccountMessage('请先登录');
+      return;
+    }
+    if (!currentPasswordInput) {
+      setAccountMessage('请输入当前密码');
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      setAccountMessage('新密码与确认密码不一致');
+      return;
+    }
+    if (newPasswordInput.length < 6) {
+      setAccountMessage('新密码至少需要 6 个字符');
+      return;
+    }
+
+    setPasswordLoading(true);
+    setAccountMessage('');
+
+    try {
+      await userApi.changePassword(currentPasswordInput, newPasswordInput, auth.token);
+      setAccountMessage('密码修改成功');
+      setCurrentPasswordInput('');
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      setShowPasswordModal(false);
+    } catch (err) {
+      setAccountMessage(`修改失败: ${err.message}`);
+    } finally {
+      setPasswordLoading(false);
+    }
+  };
+
   const getProgress = (event) => {
     return Math.min((event.current_qty / event.required_qty) * 100, 100);
   };
@@ -162,7 +274,32 @@ export default function UserDashboard() {
                   <User size={20} />
                   {auth.phone}
                 </div>
-                <BrutButton variant="secondary" onClick={() => setAuth(null)} className="py-2 px-4">
+                <BrutButton
+                  variant="secondary"
+                  onClick={() => {
+                    setAccountMessage('');
+                    setCurrentPasswordInput('');
+                    setNewPasswordInput('');
+                    setConfirmPasswordInput('');
+                    setShowPasswordModal(true);
+                  }}
+                  className="py-2 px-4"
+                >
+                  <Lock size={16} className="inline mr-2" />
+                  修改密码
+                </BrutButton>
+                <BrutButton
+                  variant="secondary"
+                  onClick={() => {
+                    setAuth(null);
+                    setAccountMessage('');
+                    setCurrentPasswordInput('');
+                    setNewPasswordInput('');
+                    setConfirmPasswordInput('');
+                    setShowPasswordModal(false);
+                  }}
+                  className="py-2 px-4"
+                >
                   <LogOut size={16} className="inline mr-2" />
                   登出
                 </BrutButton>
@@ -276,8 +413,8 @@ export default function UserDashboard() {
                       {event.leader?.nickname || `ID ${event.leader?.id || event.leader_id}`}
                     </div>
                     <BrutButton
-                      onClick={() => handleJoin(event.id)}
-                      disabled={!auth || event.current_qty >= event.required_qty}
+                      onClick={() => handleJoin(event)}
+                      disabled={event.current_qty >= event.required_qty}
                       className="py-2 px-4 text-xs"
                     >
                       {event.current_qty >= event.required_qty ? '已满团' : '立即参团'}
@@ -295,7 +432,7 @@ export default function UserDashboard() {
           </Panel>
         </div>
 
-        {/* Orders Panel */}
+        {/* Account & Orders Panels */}
         {auth && (
           <div className="col-span-1">
             <Panel title="我的订单" headerColor={TOKENS.accentGreen}>
@@ -352,6 +489,103 @@ export default function UserDashboard() {
           </div>
         )}
       </div>
+
+      {/* Join Modal */}
+      {showJoinModal && joinEvent && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className={`bg-white ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowLg} max-w-md w-full p-6`}>
+            <h2 className="font-black text-2xl uppercase mb-4">参团信息确认</h2>
+            <div className={`mb-4 p-4 ${TOKENS.borderThin} ${TOKENS.radius} bg-gray-50`}>
+              <div className="font-bold text-lg mb-2">{joinEvent.product?.name || '未知商品'}</div>
+              <div className="text-sm text-gray-600 flex flex-col gap-1">
+                <span>拼团价：¥{joinEvent.product?.group_price || 0}</span>
+                <span>每人限购：{joinEvent.limit_per_user} 份</span>
+                <span>当前进度：{joinEvent.current_qty}/{joinEvent.required_qty}</span>
+              </div>
+            </div>
+
+            <BrutInput
+              label="购买数量"
+              type="number"
+              value={joinQty}
+              onChange={(val) => setJoinQty(clampJoinQty(val))}
+              placeholder="请输入购买数量"
+            />
+            {joinEvent && (
+              <div className="text-xs text-gray-500 mb-4">
+                最多可购 {maxJoinQty} 份
+              </div>
+            )}
+
+            <div className="mb-4">
+              <label className="block font-bold text-sm uppercase mb-2">选择自提点</label>
+              {joinLoading ? (
+                <div className="text-sm text-gray-500">加载中...</div>
+              ) : (
+                <div className="space-y-2">
+                  {pickupOptions.length === 0 ? (
+                    <div className="text-sm text-gray-500">暂无可用自提点</div>
+                  ) : (
+                    pickupOptions.map((point) => (
+                      <label
+                        key={point.id}
+                        className={`flex items-start gap-3 p-3 ${TOKENS.borderThin} ${TOKENS.radius} cursor-pointer hover:bg-gray-50 ${joinPickup === point.id ? 'bg-green-50 border-green-600' : ''}`}
+                      >
+                        <input
+                          type="radio"
+                          name="pickup-point"
+                          value={point.id}
+                          checked={joinPickup === point.id}
+                          onChange={() => setJoinPickup(point.id)}
+                          className="mt-1"
+                        />
+                        <div className="flex-1">
+                          <div className="font-bold">{point.name}</div>
+                          <div className="text-xs text-gray-600">{point.address}</div>
+                          {point.contact && (
+                            <div className="text-xs text-gray-500 mt-1">联系方式：{point.contact}</div>
+                          )}
+                        </div>
+                      </label>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            {joinError && (
+              <div className={`mb-4 p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-100 text-sm font-bold`}>
+                {joinError}
+              </div>
+            )}
+
+            <div className="flex gap-3">
+              <BrutButton
+                variant="secondary"
+                onClick={() => {
+                  setShowJoinModal(false);
+                  setJoinEvent(null);
+                  setJoinError('');
+                  setPickupOptions([]);
+                  setJoinQty(1);
+                  setJoinPickup(null);
+                }}
+                className="flex-1"
+                disabled={joinLoading}
+              >
+                取消
+              </BrutButton>
+              <BrutButton
+                onClick={handleConfirmJoin}
+                className="flex-1"
+                disabled={joinLoading}
+              >
+                {joinLoading ? '提交中...' : '确认参团'}
+              </BrutButton>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Payment Modal */}
       {showPaymentModal && selectedOrder && (
@@ -456,6 +690,67 @@ export default function UserDashboard() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Password Modal */}
+      {showPasswordModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className={`bg-white ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowLg} max-w-md w-full p-6`}>
+            <h2 className="font-black text-2xl uppercase mb-4">修改密码</h2>
+
+            <BrutInput
+              label="当前密码"
+              type="password"
+              value={currentPasswordInput}
+              onChange={setCurrentPasswordInput}
+              placeholder="请输入当前密码"
+            />
+            <BrutInput
+              label="新密码"
+              type="password"
+              value={newPasswordInput}
+              onChange={setNewPasswordInput}
+              placeholder="请输入新密码"
+            />
+            <BrutInput
+              label="确认新密码"
+              type="password"
+              value={confirmPasswordInput}
+              onChange={setConfirmPasswordInput}
+              placeholder="请再次输入新密码"
+            />
+
+            {accountMessage && (
+              <div className={`mb-4 p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-100 text-sm font-bold`}>
+                {accountMessage}
+              </div>
+            )}
+
+            <div className="flex gap-3">
+              <BrutButton
+                variant="secondary"
+                onClick={() => {
+                  setShowPasswordModal(false);
+                  setAccountMessage('');
+                  setCurrentPasswordInput('');
+                  setNewPasswordInput('');
+                  setConfirmPasswordInput('');
+                }}
+                className="flex-1"
+                disabled={passwordLoading}
+              >
+                取消
+              </BrutButton>
+              <BrutButton
+                onClick={handleChangePassword}
+                className="flex-1"
+                disabled={passwordLoading}
+              >
+                {passwordLoading ? '提交中...' : '确认修改'}
+              </BrutButton>
+            </div>
           </div>
         </div>
       )}

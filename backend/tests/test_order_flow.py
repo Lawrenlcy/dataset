@@ -9,6 +9,8 @@ from app.models import (
     GroupStatus,
     Inventory,
     Leader,
+    LeaderStatus,
+    PickupPoint,
     Product,
     ProductStatus,
     User,
@@ -43,7 +45,14 @@ async def _create_sample_data(session):
     session.add(leader_user)
     await session.flush()
 
-    leader = Leader(user_id=leader_user.id, id_card="440301199001011234", bank_account="6222021234567890", verified=True)
+    leader = Leader(
+        user_id=leader_user.id,
+        name="团长A",
+        id_card="440301199001011234",
+        bank_account="6222021234567890",
+        verified=True,
+        status=LeaderStatus.APPROVED,
+    )
     session.add(leader)
     await session.flush()
 
@@ -59,14 +68,16 @@ async def _create_sample_data(session):
         status=GroupStatus.PENDING,
     )
     session.add(event)
+    pickup_point = PickupPoint(leader_id=leader.id, name="社区自提点", address="人民路1号", contact="13800000000")
+    session.add(pickup_point)
     await session.commit()
-    return event
+    return event, pickup_point
 
 
 @pytest.mark.asyncio
 async def test_user_can_join_and_pay_order(client, session_maker):
     async with session_maker() as session:
-        event = await _create_sample_data(session)
+        event, pickup_point = await _create_sample_data(session)
 
     register_payload = {"phone": "17700002222", "password": "user123", "nickname": "测试用户"}
     register_response = await client.post("/api/v1/users", json=register_payload)
@@ -83,7 +94,7 @@ async def test_user_can_join_and_pay_order(client, session_maker):
 
     join_response = await client.post(
         f"/api/v1/group-events/{event.id}/join",
-        json={"qty": 2},
+        json={"qty": 2, "pickup_point_id": pickup_point.id},
         headers=headers,
     )
     assert join_response.status_code == 200
@@ -98,7 +109,8 @@ async def test_user_can_join_and_pay_order(client, session_maker):
     )
     assert pay_response.status_code == 200
     paid_order = pay_response.json()
-    assert paid_order["status"] in ("已成团", "已取件")
+    # 因为只购买了2件，未达到成团要求10件，所以状态应该是"待成团"
+    assert paid_order["status"] == "待成团"
     assert paid_order["pay_channel"] == "wechat"
 
     orders_response = await client.get("/api/v1/orders", headers=headers)

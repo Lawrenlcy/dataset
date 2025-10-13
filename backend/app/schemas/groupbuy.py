@@ -16,9 +16,12 @@ class GroupStatus(str, Enum):
 
 
 class OrderStatus(str, Enum):
-    PENDING = "待成团"
-    SUCCESS = "已成团"
+    PENDING_PAYMENT = "待支付"
+    PENDING_GROUP = "待成团"
+    GROUP_SUCCESS = "已成团"
+    PENDING_PICKUP = "待取件"
     PICKED = "已取件"
+    COMPLETED = "交易成功"
     CANCELLED = "已取消"
 
 
@@ -91,6 +94,7 @@ class GroupEventDetail(GroupEventListItem):
 
 class JoinGroupRequest(BaseModel):
     qty: int = Field(gt=0)
+    pickup_point_id: Optional[int] = None
 
 
 class JoinGroupResponse(BaseModel):
@@ -109,3 +113,7 @@ class GroupEventCreate(BaseModel):
 class PayOrderRequest(BaseModel):
     channel: Optional[str] = Field(default="balance")
     reference: Optional[str] = None
+
+
+class PickupConfirmRequest(BaseModel):
+    qrcode: str = Field(min_length=1)

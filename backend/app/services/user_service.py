@@ -27,4 +27,18 @@ async def authenticate_user(session: AsyncSession, phone: str, password: str) ->
     return user
 
 
-__all__ = ["get_user_by_phone", "create_user", "authenticate_user"]
+async def change_user_password(
+    session: AsyncSession, *, user_id: int, current_password: str, new_password: str
+) -> bool:
+    result = await session.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user:
+        return False
+    if not verify_password(current_password, user.password_hash):
+        return False
+    user.password_hash = get_password_hash(new_password)
+    await session.flush()
+    return True
+
+
+__all__ = ["get_user_by_phone", "create_user", "authenticate_user", "change_user_password"]

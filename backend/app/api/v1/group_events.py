@@ -14,11 +14,13 @@ from app.schemas.groupbuy import (
     LeaderBrief,
     OrderRead,
 )
+from app.schemas.logistics import PickupPointRead
 from app.services.groupbuy_service import create_group_event, get_group_event_by_id, list_active_group_events
 from app.services.audit_service import log_action
 from app.services.leader_service import get_leader_by_id, get_leader_by_user_id
 from app.services.order_service import OrderCreationError, create_group_order
 from app.services.order_query_service import list_orders_by_event
+from app.services.pickup_service import list_pickup_points_by_leader
 
 
 router = APIRouter(prefix="/group-events", tags=["Group Events"])
@@ -127,6 +129,7 @@ async def join_group_event(
             user_id=current_user.id,
             event_id=event_id,
             qty=payload.qty,
+            pickup_point_id=payload.pickup_point_id,
         )
     except OrderCreationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -163,3 +166,15 @@ async def get_event_orders(
     
     orders = await list_orders_by_event(session, event_id)
     return [OrderRead.model_validate(order) for order in orders]
+
+
+@router.get("/{event_id}/pickup-points", response_model=list[PickupPointRead])
+async def get_event_pickup_points(
+    event_id: int,
+    session: AsyncSession = Depends(get_db),
+) -> list[PickupPointRead]:
+    event = await get_group_event_by_id(session, event_id)
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    points = await list_pickup_points_by_leader(session, event.leader_id)
+    return [PickupPointRead.model_validate(point) for point in points]

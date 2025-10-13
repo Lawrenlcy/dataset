@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.models.catalog import Inventory, Product
-from app.models.groupbuy import GroupEvent, GroupStatus, Order, OrderItem, OrderStatus, Pickup
+from app.models.groupbuy import GroupEvent, GroupStatus, Order, OrderItem, OrderStatus, Pickup, PickupPoint
 
 
 class OrderCreationError(Exception):
@@ -45,7 +45,14 @@ async def _get_user_committed_qty(session: AsyncSession, user_id: int, event_id:
         .where(
             Order.user_id == user_id,
             Order.event_id == event_id,
-            Order.status.in_([OrderStatus.PENDING, OrderStatus.SUCCESS]),
+            Order.status.in_([
+                OrderStatus.PENDING_PAYMENT,
+                OrderStatus.PENDING_GROUP,
+                OrderStatus.GROUP_SUCCESS,
+                OrderStatus.PENDING_PICKUP,
+                OrderStatus.PICKED,
+                OrderStatus.COMPLETED
+            ]),
         )
     )
     result = await session.execute(qty_query)
@@ -58,6 +65,7 @@ async def create_group_order(
     user_id: int,
     event_id: int,
     qty: int,
+    pickup_point_id: int | None = None,
 ) -> Order:
     if qty <= 0:
         raise OrderCreationError("Quantity must be greater than zero")
@@ -92,7 +100,7 @@ async def create_group_order(
     order = Order(
         user_id=user_id,
         event_id=event.id,
-        status=OrderStatus.PENDING,
+        status=OrderStatus.PENDING_GROUP,
         total_amount=total_amount,
     )
     session.add(order)
@@ -107,21 +115,38 @@ async def create_group_order(
     )
     session.add(order_item)
 
+    pickup_point: PickupPoint | None = None
+    if pickup_point_id is not None:
+        pickup_point = await session.get(PickupPoint, pickup_point_id)
+        if not pickup_point:
+            raise OrderCreationError("Pickup point not found")
+        if pickup_point.leader_id not in (None, event.leader_id):
+            raise OrderCreationError("Pickup point does not belong to leader")
+
     pickup = Pickup(
         order_id=order.id,
         qrcode=secrets.token_urlsafe(8),
-        pickup_point_id=None,
+        pickup_point_id=pickup_point_id,
     )
     session.add(pickup)
 
     event.current_qty += qty
     inventory.locked_qty += qty
 
-    if event.current_qty >= event.required_qty:
+    group_just_succeeded = False
+    if event.current_qty >= event.required_qty and event.status != GroupStatus.SUCCESS:
         event.status = GroupStatus.SUCCESS
+        group_just_succeeded = True
 
     await session.flush()
+    
+    # 如果刚达成成团，更新所有待成团订单状态
+    if group_just_succeeded:
+        await update_orders_on_group_success(session, event.id)
+    
     await session.refresh(order, attribute_names=["items", "pickup"])
+    if order.pickup:
+        await session.refresh(order.pickup, attribute_names=["pickup_point"])
     return order
 
 
@@ -130,6 +155,7 @@ async def _lock_order(session: AsyncSession, order_id: int) -> Order | None:
         select(Order)
         .options(
             selectinload(Order.items),
+            selectinload(Order.pickup).selectinload(Pickup.pickup_point),
             selectinload(Order.event).selectinload(GroupEvent.product).selectinload(Product.inventory),
         )
         .where(Order.id == order_id)
@@ -157,7 +183,7 @@ async def pay_order(
         raise ValueError("Order not found")
     if not as_admin and order.user_id != requester_id:
         raise ValueError("Forbidden")
-    if order.status != OrderStatus.PENDING:
+    if order.status not in [OrderStatus.PENDING_PAYMENT, OrderStatus.PENDING_GROUP]:
         raise ValueError("Order not payable")
 
     qty = _order_total_quantity(order)
@@ -172,7 +198,12 @@ async def pay_order(
             raise ValueError("Stock insufficient for fulfillment")
         inventory.stock -= qty
 
-    order.status = OrderStatus.SUCCESS
+    # 根据成团状态决定订单状态
+    if event and event.status == GroupStatus.SUCCESS:
+        order.status = OrderStatus.GROUP_SUCCESS
+    else:
+        order.status = OrderStatus.PENDING_GROUP
+    
     order.pay_channel = channel
     order.pay_reference = reference
     await session.flush()
@@ -192,7 +223,7 @@ async def cancel_order(
         raise ValueError("Order not found")
     if order.status == OrderStatus.CANCELLED:
         return order
-    if order.status != OrderStatus.PENDING:
+    if order.status not in [OrderStatus.PENDING_PAYMENT, OrderStatus.PENDING_GROUP]:
         raise ValueError("Cannot cancel at current status")
     if not as_admin and order.user_id != requester_id:
         raise ValueError("Forbidden")
@@ -215,4 +246,72 @@ async def cancel_order(
     return order
 
 
-__all__ = ["create_group_order", "OrderCreationError", "pay_order", "cancel_order"]
+async def update_orders_on_group_success(session: AsyncSession, event_id: int) -> list[Order]:
+    """当成团成功时，将所有待成团订单更新为已成团状态"""
+    query = (
+        select(Order)
+        .where(
+            Order.event_id == event_id,
+            Order.status == OrderStatus.PENDING_GROUP
+        )
+        .with_for_update()
+    )
+    result = await session.execute(query)
+    orders = result.scalars().all()
+    
+    for order in orders:
+        order.status = OrderStatus.GROUP_SUCCESS
+    
+    await session.flush()
+    return list(orders)
+
+
+async def confirm_pickup(
+    session: AsyncSession,
+    *,
+    order_id: int,
+    qrcode: str,
+) -> Order:
+    """确认取件，需要提供正确的提货码"""
+    order = await _lock_order(session, order_id)
+    if not order:
+        raise ValueError("Order not found")
+    
+    if order.status != OrderStatus.GROUP_SUCCESS:
+        raise ValueError("Order not ready for pickup")
+    
+    if not order.pickup or order.pickup.qrcode != qrcode:
+        raise ValueError("Invalid pickup code")
+    
+    order.status = OrderStatus.PICKED
+    order.pickup.picked_at = datetime.now(timezone.utc)
+    
+    await session.flush()
+    await session.refresh(order, attribute_names=["items", "pickup"])
+    return order
+
+
+async def complete_order(session: AsyncSession, order_id: int) -> Order:
+    """将已取件订单标记为交易成功"""
+    order = await _lock_order(session, order_id)
+    if not order:
+        raise ValueError("Order not found")
+    
+    if order.status != OrderStatus.PICKED:
+        raise ValueError("Order must be picked up first")
+    
+    order.status = OrderStatus.COMPLETED
+    await session.flush()
+    await session.refresh(order, attribute_names=["items", "pickup"])
+    return order
+
+
+__all__ = [
+    "create_group_order",
+    "OrderCreationError",
+    "pay_order",
+    "cancel_order",
+    "update_orders_on_group_success",
+    "confirm_pickup",
+    "complete_order",
+]

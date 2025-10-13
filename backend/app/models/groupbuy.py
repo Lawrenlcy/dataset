@@ -17,9 +17,12 @@ class GroupStatus(str, Enum):
 
 
 class OrderStatus(str, Enum):
-    PENDING = "待成团"
-    SUCCESS = "已成团"
+    PENDING_PAYMENT = "待支付"
+    PENDING_GROUP = "待成团"
+    GROUP_SUCCESS = "已成团"
+    PENDING_PICKUP = "待取件"
     PICKED = "已取件"
+    COMPLETED = "交易成功"
     CANCELLED = "已取消"
 
 
@@ -61,7 +64,7 @@ class Order(TableNameMixin, TimestampMixin, Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("group_events.id", ondelete="CASCADE"), index=True)
     status: Mapped[OrderStatus] = mapped_column(
-        SAEnum(OrderStatus, name="order_status"), default=OrderStatus.PENDING, nullable=False
+        SAEnum(OrderStatus, name="order_status"), default=OrderStatus.PENDING_GROUP, nullable=False
     )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     pay_channel: Mapped[Optional[str]] = mapped_column(String(20))

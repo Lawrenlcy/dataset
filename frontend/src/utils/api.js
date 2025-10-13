@@ -57,16 +57,22 @@ export const userApi = {
       method: 'PATCH',
       body: { level_id: levelId },
     }),
+  changePassword: (currentPassword, newPassword, token) =>
+    apiFetch(`${API_BASE}/users/change-password`, {
+      token,
+      method: 'POST',
+      body: { current_password: currentPassword, new_password: newPassword },
+    }),
 };
 
 export const groupEventApi = {
   list: (token) => apiFetch(`${API_BASE}/group-events`, { token }),
   get: (id, token) => apiFetch(`${API_BASE}/group-events/${id}`, { token }),
-  join: (id, qty, token) =>
+  join: (id, { qty, pickup_point_id }, token) =>
     apiFetch(`${API_BASE}/group-events/${id}/join`, {
       token,
       method: 'POST',
-      body: { qty },
+      body: { qty, pickup_point_id },
     }),
   create: (data, token) =>
     apiFetch(`${API_BASE}/group-events`, {
@@ -76,6 +82,8 @@ export const groupEventApi = {
     }),
   getOrders: (eventId, token) =>
     apiFetch(`${API_BASE}/group-events/${eventId}/orders`, { token }),
+  getPickupPoints: (eventId) =>
+    apiFetch(`${API_BASE}/group-events/${eventId}/pickup-points`),
 };
 
 export const orderApi = {
@@ -117,12 +125,18 @@ export const leaderApi = {
       method: 'POST',
       body: data,
     }),
-  verify: (leaderId, verified, token) =>
-    apiFetch(`${API_BASE}/leaders/${leaderId}/verify`, {
+  review: (leaderId, body, token) =>
+    apiFetch(`${API_BASE}/leaders/${leaderId}/review`, {
       token,
-      method: 'POST',
-      body: { verified },
+      method: 'PUT',
+      body,
     }),
+  me: (token) => apiFetch(`${API_BASE}/leaders/me`, { token }),
+  list: (token, status) =>
+    apiFetch(
+      `${API_BASE}/leaders/applications${status ? `?status=${status}` : ''}`,
+      { token },
+    ),
 };
 
 export const alertApi = {

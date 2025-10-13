@@ -1,19 +1,21 @@
 import asyncio
 import os
-import pytest
 from typing import AsyncGenerator
 
-from httpx import AsyncClient
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+
+DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
 os.environ.setdefault("SCHEDULER_ENABLED", "false")
+os.environ.setdefault("DATABASE_URL", DATABASE_URL)
 
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_application
-
-
-DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 
 @pytest.fixture(scope="session")
@@ -23,7 +25,7 @@ def event_loop():
     loop.close()
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session")
 async def engine():
     eng = create_async_engine(DATABASE_URL, future=True)
     async with eng.begin() as conn:
@@ -37,14 +39,14 @@ def session_maker(engine):
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def db_session(session_maker):
     async with session_maker() as session:
         yield session
         await session.rollback()
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def client(db_session, session_maker):
     async def _get_test_db() -> AsyncGenerator:
         async with session_maker() as session:
@@ -56,7 +58,10 @@ async def client(db_session, session_maker):
                 raise
 
     app = create_application()
+    app.router.on_startup.clear()
+    app.router.on_shutdown.clear()
     app.dependency_overrides[get_db] = _get_test_db
 
-    async with AsyncClient(app=app, base_url="http://testserver") as async_client:
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as async_client:
         yield async_client

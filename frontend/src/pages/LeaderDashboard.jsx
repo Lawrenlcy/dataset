@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Calendar, Package, Users, ArrowLeft } from 'lucide-react';
 import { BrutButton, BrutTag, Panel, BrutInput, BrutCard, TOKENS } from '../components/BrutUI';
 import ProductSearch from '../components/ProductSearch';
-import { authApi, groupEventApi, catalogApi } from '../utils/api';
+import { authApi, groupEventApi, catalogApi, leaderApi } from '../utils/api';
 
 export default function LeaderDashboard() {
   const [auth, setAuth] = useState(null);
@@ -13,6 +13,12 @@ export default function LeaderDashboard() {
   const [message, setMessage] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [showRegister, setShowRegister] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [registerNickname, setRegisterNickname] = useState('');
+  const [leaderProfile, setLeaderProfile] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [applicationMessage, setApplicationMessage] = useState('');
 
   const [newEvent, setNewEvent] = useState({
     product_id: '',
@@ -28,16 +34,76 @@ export default function LeaderDashboard() {
     group_price: 0,
     stock: 100,
   });
-
-  useEffect(() => {
-    loadProducts();
-  }, []);
+  const [applyForm, setApplyForm] = useState({
+    name: '',
+    id_card: '',
+    bank_account: '',
+  });
 
   useEffect(() => {
     if (auth?.token) {
-      loadMyEvents();
+      loadLeaderProfile(auth.token);
+    } else {
+      setLeaderProfile(null);
     }
-  }, [auth]);
+  }, [auth?.token]);
+
+  useEffect(() => {
+    if (auth?.token && leaderProfile?.status === 'approved') {
+      loadProducts();
+      loadMyEvents();
+    } else {
+      setMyEvents([]);
+    }
+  }, [auth?.token, leaderProfile?.status]);
+
+  useEffect(() => {
+    if (leaderProfile) {
+      setApplyForm({
+        name: leaderProfile.name || '',
+        id_card: leaderProfile.id_card || '',
+        bank_account: leaderProfile.bank_account || '',
+      });
+    } else {
+      setApplyForm({ name: '', id_card: '', bank_account: '' });
+    }
+  }, [leaderProfile]);
+
+  useEffect(() => {
+    if (!auth) return;
+    if (!leaderProfile) {
+      setMessage('请提交团长申请信息');
+    } else if (leaderProfile.status === 'pending') {
+      setMessage('申请审核中，请耐心等待');
+    } else if (leaderProfile.status === 'rejected') {
+      setMessage('申请已被驳回，请修改后重新提交');
+    } else if (leaderProfile.status === 'approved') {
+      setMessage('登录成功');
+    }
+  }, [leaderProfile, auth]);
+
+  const loadLeaderProfile = async (token) => {
+    setProfileLoading(true);
+    try {
+      const data = await leaderApi.me(token);
+      setLeaderProfile(data);
+      return data;
+    } catch (err) {
+      const msg = err?.message || '';
+      if (msg && (msg.toLowerCase().includes('not found') || msg.includes('未')))
+        setLeaderProfile(null);
+      else
+        setMessage(`加载团长信息失败: ${err.message}`);
+      return null;
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
+  const refreshLeaderProfile = async () => {
+    if (!auth?.token) return null;
+    return loadLeaderProfile(auth.token);
+  };
 
   const loadProducts = async () => {
     try {
@@ -49,7 +115,7 @@ export default function LeaderDashboard() {
   };
 
   const loadMyEvents = async () => {
-    if (!auth?.token) return;
+    if (!auth?.token || leaderProfile?.status !== 'approved') return;
     try {
       const data = await groupEventApi.list(auth.token);
       // 为每个活动加载订单信息
@@ -214,6 +280,90 @@ export default function LeaderDashboard() {
                 {message}
               </div>
             )}
+          </Panel>
+        </div>
+      ) : !leaderProfile || leaderProfile.status === 'rejected' ? (
+        <div className="max-w-2xl mx-auto mt-8">
+          <Panel title="团长申请" headerColor={TOKENS.accentYellow}>
+            {leaderProfile?.status === 'rejected' && (
+              <div className={`mb-4 p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-red-100 text-red-800`}>
+                <strong>申请已被驳回</strong>
+                <p className="mt-2 text-sm">您的团长申请未通过审核，请修改信息后重新提交。</p>
+              </div>
+            )}
+            <BrutInput
+              label="团长姓名"
+              value={applyForm.name}
+              onChange={(v) => setApplyForm({ ...applyForm, name: v })}
+              placeholder="请输入您的真实姓名"
+            />
+            <BrutInput
+              label="身份证号"
+              value={applyForm.id_card}
+              onChange={(v) => setApplyForm({ ...applyForm, id_card: v })}
+              placeholder="请输入身份证号"
+            />
+            <BrutInput
+              label="银行账号"
+              value={applyForm.bank_account}
+              onChange={(v) => setApplyForm({ ...applyForm, bank_account: v })}
+              placeholder="用于提成结算"
+            />
+            <BrutButton 
+              onClick={async () => {
+                if (!applyForm.name || !applyForm.id_card || !applyForm.bank_account) {
+                  setMessage('请填写完整信息');
+                  return;
+                }
+                setLoading(true);
+                try {
+                  await leaderApi.apply(applyForm, auth.token);
+                  setMessage('申请提交成功，请等待管理员审核');
+                  await refreshLeaderProfile();
+                } catch (err) {
+                  setMessage(`申请失败: ${err.message}`);
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              disabled={loading} 
+              className="w-full"
+            >
+              {loading ? '提交中...' : (leaderProfile?.status === 'rejected' ? '重新提交' : '提交申请')}
+            </BrutButton>
+            {message && (
+              <div className={`mt-4 p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-100 text-sm font-bold`}>
+                {message}
+              </div>
+            )}
+          </Panel>
+        </div>
+      ) : leaderProfile.status === 'pending' ? (
+        <div className="max-w-2xl mx-auto mt-16 text-center">
+          <Panel title="申请审核中" headerColor={TOKENS.accentCyan}>
+            <div className="py-8">
+              <div className={`inline-block p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-cyan-100 mb-4`}>
+                <Calendar size={48} />
+              </div>
+              <h3 className="font-black text-2xl mb-2">您的申请正在审核中</h3>
+              <p className="text-gray-600 mb-4">管理员将在1-3个工作日内完成审核</p>
+              <div className={`p-4 ${TOKENS.borderThin} ${TOKENS.radius} bg-gray-50 text-left`}>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <span className="text-gray-600">申请人：</span>
+                    <strong>{leaderProfile.name}</strong>
+                  </div>
+                  <div>
+                    <span className="text-gray-600">身份证：</span>
+                    <strong>{leaderProfile.id_card}</strong>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-gray-600">银行账号：</span>
+                    <strong>{leaderProfile.bank_account}</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
           </Panel>
         </div>
       ) : (
