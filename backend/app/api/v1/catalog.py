@@ -1,0 +1,189 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_current_active_user
+from app.db.session import get_db
+from app.models.user import User, UserRole
+from app.schemas.catalog import (
+    CategoryCreate,
+    CategoryRead,
+    CategoryUpdate,
+    InventoryRead,
+    ProductCreate,
+    ProductListItem,
+    ProductRead,
+    ProductUpdate,
+)
+from app.services.catalog_service import (
+    create_category,
+    create_product,
+    get_inventory_snapshot,
+    list_categories,
+    list_products,
+    update_category,
+    update_product,
+)
+from app.services.audit_service import log_action
+
+
+router = APIRouter(prefix="/catalog", tags=["Catalog"])
+
+
+def _ensure_admin(user: User) -> None:
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin only")
+
+
+@router.get("/categories", response_model=list[CategoryRead])
+async def categories(session: AsyncSession = Depends(get_db)) -> list[CategoryRead]:
+    data = await list_categories(session)
+    return [CategoryRead.model_validate(item) for item in data]
+
+
+@router.get("/products", response_model=list[ProductListItem])
+async def products(session: AsyncSession = Depends(get_db)) -> list[ProductListItem]:
+    products_data = await list_products(session)
+    product_ids = [item.id for item in products_data]
+    inventories = await get_inventory_snapshot(session, product_ids)
+    inventory_map = {inventory.product_id: inventory for inventory in inventories}
+
+    result: list[ProductListItem] = []
+    for product in products_data:
+        product_read = ProductRead.model_validate(product)
+        product_schema = ProductListItem(**product_read.model_dump())
+        inventory = inventory_map.get(product.id)
+        if inventory:
+            product_schema.inventory = InventoryRead.model_validate(inventory)
+        result.append(product_schema)
+    return result
+
+
+@router.post("/categories", response_model=CategoryRead, status_code=status.HTTP_201_CREATED)
+async def create_category_endpoint(
+    payload: CategoryCreate,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> CategoryRead:
+    _ensure_admin(current_user)
+    category = await create_category(
+        session,
+        name=payload.name,
+        parent_id=payload.parent_id,
+        sort=payload.sort,
+        is_active=payload.is_active,
+    )
+    await log_action(
+        session,
+        actor_id=current_user.id,
+        action="category_created",
+        entity="category",
+        entity_id=category.id,
+        payload={"name": category.name},
+    )
+    return CategoryRead.model_validate(category)
+
+
+@router.put("/categories/{category_id}", response_model=CategoryRead)
+async def update_category_endpoint(
+    category_id: int,
+    payload: CategoryUpdate,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> CategoryRead:
+    _ensure_admin(current_user)
+    try:
+        category = await update_category(
+            session,
+            category_id,
+            name=payload.name,
+            parent_id=payload.parent_id,
+            sort=payload.sort,
+            is_active=payload.is_active,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    await log_action(
+        session,
+        actor_id=current_user.id,
+        action="category_updated",
+        entity="category",
+        entity_id=category.id,
+        payload=payload.model_dump(exclude_unset=True),
+    )
+    return CategoryRead.model_validate(category)
+
+
+@router.post("/products", response_model=ProductListItem, status_code=status.HTTP_201_CREATED)
+async def create_product_endpoint(
+    payload: ProductCreate,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> ProductListItem:
+    # 允许管理员和团长创建商品
+    if current_user.role not in (UserRole.ADMIN, UserRole.LEADER):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin or Leader only")
+    product = await create_product(
+        session,
+        name=payload.name,
+        category_id=payload.category_id,
+        cover_url=payload.cover_url,
+        price=payload.price,
+        group_price=payload.group_price,
+        status=payload.status,
+        stock=payload.stock,
+        low_threshold=payload.low_threshold,
+    )
+    product_read = ProductRead.model_validate(product)
+    inventory = product.inventory
+    inventory_schema = (
+        InventoryRead.model_validate(inventory) if inventory else None
+    )
+    await log_action(
+        session,
+        actor_id=current_user.id,
+        action="product_created",
+        entity="product",
+        entity_id=product.id,
+        payload={"name": product.name, "stock": payload.stock},
+    )
+    return ProductListItem(**product_read.model_dump(), inventory=inventory_schema)
+
+
+@router.put("/products/{product_id}", response_model=ProductListItem)
+async def update_product_endpoint(
+    product_id: int,
+    payload: ProductUpdate,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> ProductListItem:
+    _ensure_admin(current_user)
+    try:
+        product = await update_product(
+            session,
+            product_id,
+            name=payload.name,
+            category_id=payload.category_id,
+            cover_url=payload.cover_url,
+            price=payload.price,
+            group_price=payload.group_price,
+            status=payload.status,
+            stock=payload.stock,
+            low_threshold=payload.low_threshold,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    product_read = ProductRead.model_validate(product)
+    inventory = product.inventory
+    inventory_schema = (
+        InventoryRead.model_validate(inventory) if inventory else None
+    )
+    await log_action(
+        session,
+        actor_id=current_user.id,
+        action="product_updated",
+        entity="product",
+        entity_id=product.id,
+        payload=payload.model_dump(exclude_unset=True),
+    )
+    return ProductListItem(**product_read.model_dump(), inventory=inventory_schema)

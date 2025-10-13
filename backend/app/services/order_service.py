@@ -1,0 +1,218 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+import secrets
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, selectinload
+
+from app.models.catalog import Inventory, Product
+from app.models.groupbuy import GroupEvent, GroupStatus, Order, OrderItem, OrderStatus, Pickup
+
+
+class OrderCreationError(Exception):
+    pass
+
+
+def _ensure_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+async def _lock_group_event(session: AsyncSession, event_id: int) -> GroupEvent | None:
+    query = (
+        select(GroupEvent)
+        .options(joinedload(GroupEvent.product))
+        .where(GroupEvent.id == event_id)
+        .with_for_update()
+    )
+    result = await session.execute(query)
+    return result.scalar_one_or_none()
+
+
+async def _lock_inventory(session: AsyncSession, product_id: int) -> Inventory | None:
+    result = await session.execute(
+        select(Inventory).where(Inventory.product_id == product_id).with_for_update()
+    )
+    return result.scalar_one_or_none()
+
+
+async def _get_user_committed_qty(session: AsyncSession, user_id: int, event_id: int) -> int:
+    qty_query = (
+        select(func.coalesce(func.sum(OrderItem.qty), 0))
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(
+            Order.user_id == user_id,
+            Order.event_id == event_id,
+            Order.status.in_([OrderStatus.PENDING, OrderStatus.SUCCESS]),
+        )
+    )
+    result = await session.execute(qty_query)
+    return int(result.scalar_one())
+
+
+async def create_group_order(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    event_id: int,
+    qty: int,
+) -> Order:
+    if qty <= 0:
+        raise OrderCreationError("Quantity must be greater than zero")
+
+    event = await _lock_group_event(session, event_id)
+    if not event:
+        raise OrderCreationError("Group event not found")
+
+    now = datetime.now(timezone.utc)
+    start_at = _ensure_utc(event.start_at)
+    end_at = _ensure_utc(event.end_at)
+    if event.status != GroupStatus.PENDING:
+        raise OrderCreationError("Group event is not open")
+    if start_at > now or end_at < now:
+        raise OrderCreationError("Group event is not active")
+
+    inventory = await _lock_inventory(session, event.product_id)
+    if not inventory:
+        raise OrderCreationError("Inventory not set for product")
+
+    committed_qty = await _get_user_committed_qty(session, user_id, event_id)
+    if committed_qty + qty > event.limit_per_user:
+        raise OrderCreationError("Exceeds per-user limit")
+
+    available = inventory.stock - inventory.locked_qty
+    if available < qty:
+        raise OrderCreationError("Insufficient stock")
+
+    product: Product = event.product
+    total_amount = Decimal(product.group_price) * Decimal(qty)
+
+    order = Order(
+        user_id=user_id,
+        event_id=event.id,
+        status=OrderStatus.PENDING,
+        total_amount=total_amount,
+    )
+    session.add(order)
+    await session.flush()
+
+    order_item = OrderItem(
+        order_id=order.id,
+        product_id=product.id,
+        qty=qty,
+        unit_price=product.group_price,
+        subtotal=product.group_price * qty,
+    )
+    session.add(order_item)
+
+    pickup = Pickup(
+        order_id=order.id,
+        qrcode=secrets.token_urlsafe(8),
+        pickup_point_id=None,
+    )
+    session.add(pickup)
+
+    event.current_qty += qty
+    inventory.locked_qty += qty
+
+    if event.current_qty >= event.required_qty:
+        event.status = GroupStatus.SUCCESS
+
+    await session.flush()
+    await session.refresh(order, attribute_names=["items", "pickup"])
+    return order
+
+
+async def _lock_order(session: AsyncSession, order_id: int) -> Order | None:
+    query = (
+        select(Order)
+        .options(
+            selectinload(Order.items),
+            selectinload(Order.event).selectinload(GroupEvent.product).selectinload(Product.inventory),
+        )
+        .where(Order.id == order_id)
+        .with_for_update()
+    )
+    result = await session.execute(query)
+    return result.scalar_one_or_none()
+
+
+def _order_total_quantity(order: Order) -> int:
+    return sum(item.qty for item in order.items)
+
+
+async def pay_order(
+    session: AsyncSession,
+    *,
+    order_id: int,
+    requester_id: int,
+    as_admin: bool = False,
+    channel: str | None = None,
+    reference: str | None = None,
+) -> Order:
+    order = await _lock_order(session, order_id)
+    if not order:
+        raise ValueError("Order not found")
+    if not as_admin and order.user_id != requester_id:
+        raise ValueError("Forbidden")
+    if order.status != OrderStatus.PENDING:
+        raise ValueError("Order not payable")
+
+    qty = _order_total_quantity(order)
+    event = order.event
+    inventory = event.product.inventory if event and event.product else None
+
+    if inventory:
+        if inventory.locked_qty < qty:
+            raise ValueError("Inventory mismatch")
+        inventory.locked_qty -= qty
+        if inventory.stock < qty:
+            raise ValueError("Stock insufficient for fulfillment")
+        inventory.stock -= qty
+
+    order.status = OrderStatus.SUCCESS
+    order.pay_channel = channel
+    order.pay_reference = reference
+    await session.flush()
+    await session.refresh(order, attribute_names=["items", "pickup"])
+    return order
+
+
+async def cancel_order(
+    session: AsyncSession,
+    *,
+    order_id: int,
+    requester_id: int,
+    as_admin: bool = False,
+) -> Order:
+    order = await _lock_order(session, order_id)
+    if not order:
+        raise ValueError("Order not found")
+    if order.status == OrderStatus.CANCELLED:
+        return order
+    if order.status != OrderStatus.PENDING:
+        raise ValueError("Cannot cancel at current status")
+    if not as_admin and order.user_id != requester_id:
+        raise ValueError("Forbidden")
+
+    qty = _order_total_quantity(order)
+    event = order.event
+    inventory = event.product.inventory if event and event.product else None
+
+    if event:
+        event.current_qty = max(event.current_qty - qty, 0)
+        if event.current_qty < event.required_qty and event.status == GroupStatus.SUCCESS:
+            event.status = GroupStatus.PENDING
+
+    if inventory:
+        inventory.locked_qty = max(inventory.locked_qty - qty, 0)
+
+    order.status = OrderStatus.CANCELLED
+    await session.flush()
+    await session.refresh(order, attribute_names=["items", "pickup"])
+    return order
+
+
+__all__ = ["create_group_order", "OrderCreationError", "pay_order", "cancel_order"]
