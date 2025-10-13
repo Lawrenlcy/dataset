@@ -29,7 +29,7 @@ def upgrade() -> None:
 
     op.create_table(
         "users",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
         sa.Column("phone", sa.String(length=20), nullable=False, unique=True),
         sa.Column("password_hash", sa.String(length=255), nullable=False),
         sa.Column("nickname", sa.String(length=50)),
@@ -48,7 +48,7 @@ def upgrade() -> None:
 
     op.create_table(
         "level_rules",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
         sa.Column("level_code", sa.String(length=20), nullable=False, unique=True),
         sa.Column("min_amount", sa.Numeric(10, 2), nullable=False),
         sa.Column("discount_rate", sa.Numeric(5, 2), nullable=False),
@@ -57,8 +57,8 @@ def upgrade() -> None:
 
     op.create_table(
         "categories",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("parent_id", sa.BigInteger(), sa.ForeignKey("categories.id", ondelete="SET NULL")),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("parent_id", sa.Integer(), sa.ForeignKey("categories.id", ondelete="SET NULL")),
         sa.Column("name", sa.String(length=50), nullable=False),
         sa.Column("sort", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
@@ -75,9 +75,9 @@ def upgrade() -> None:
 
     op.create_table(
         "products",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("category_id", sa.BigInteger(), sa.ForeignKey("categories.id", ondelete="SET NULL")),
-        sa.Column("leader_id", sa.BigInteger(), sa.ForeignKey("leaders.id", ondelete="SET NULL")),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("category_id", sa.Integer(), sa.ForeignKey("categories.id", ondelete="SET NULL")),
+        sa.Column("leader_id", sa.Integer(), sa.ForeignKey("leaders.id", ondelete="SET NULL")),
         sa.Column("name", sa.String(length=100), nullable=False),
         sa.Column("cover_url", sa.String(length=255)),
         sa.Column("price", sa.Numeric(10, 2), nullable=False),
@@ -96,8 +96,8 @@ def upgrade() -> None:
 
     op.create_table(
         "leaders",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("user_id", sa.BigInteger(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True),
         sa.Column("name", sa.String(length=50), nullable=False),
         sa.Column("id_card", sa.String(length=32), nullable=False),
         sa.Column("verified", sa.Boolean(), nullable=False, server_default=sa.false()),
@@ -117,8 +117,8 @@ def upgrade() -> None:
 
     op.create_table(
         "inventories",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("product_id", sa.BigInteger(), sa.ForeignKey("products.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("product_id", sa.Integer(), sa.ForeignKey("products.id", ondelete="CASCADE"), nullable=False, unique=True),
         sa.Column("stock", sa.Integer(), nullable=False),
         sa.Column("low_threshold", sa.Integer(), nullable=False, server_default="10"),
         sa.Column("locked_qty", sa.Integer(), nullable=False, server_default="0"),
@@ -135,8 +135,8 @@ def upgrade() -> None:
 
     op.create_table(
         "user_levels",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("user_id", sa.BigInteger(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
         sa.Column(
             "level_code",
             sa.String(length=20),
@@ -150,9 +150,9 @@ def upgrade() -> None:
 
     op.create_table(
         "group_events",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("leader_id", sa.BigInteger(), sa.ForeignKey("leaders.id", ondelete="CASCADE"), nullable=False, index=True),
-        sa.Column("product_id", sa.BigInteger(), sa.ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("leader_id", sa.Integer(), sa.ForeignKey("leaders.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("product_id", sa.Integer(), sa.ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True),
         sa.Column("required_qty", sa.Integer(), nullable=False),
         sa.Column("current_qty", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("limit_per_user", sa.Integer(), nullable=False, server_default="5"),
@@ -172,9 +172,9 @@ def upgrade() -> None:
 
     op.create_table(
         "orders",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("user_id", sa.BigInteger(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
-        sa.Column("event_id", sa.BigInteger(), sa.ForeignKey("group_events.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("event_id", sa.Integer(), sa.ForeignKey("group_events.id", ondelete="CASCADE"), nullable=False, index=True),
         sa.Column("status", order_status, nullable=False, server_default="待成团"),
         sa.Column("total_amount", sa.Numeric(10, 2), nullable=False),
         sa.Column("pay_channel", sa.Enum("balance", "wechat", "alipay", "cash", name="pay_channel"), nullable=True),
@@ -192,9 +192,9 @@ def upgrade() -> None:
 
     op.create_table(
         "order_items",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("order_id", sa.BigInteger(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True),
-        sa.Column("product_id", sa.BigInteger(), sa.ForeignKey("products.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("order_id", sa.Integer(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("product_id", sa.Integer(), sa.ForeignKey("products.id", ondelete="CASCADE"), nullable=False),
         sa.Column("qty", sa.Integer(), nullable=False),
         sa.Column("unit_price", sa.Numeric(10, 2), nullable=False),
         sa.Column("subtotal", sa.Numeric(10, 2), nullable=False),
@@ -203,21 +203,21 @@ def upgrade() -> None:
 
     op.create_table(
         "pickup_points",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
         sa.Column("name", sa.String(length=80), nullable=False),
         sa.Column("address", sa.String(length=255), nullable=False),
         sa.Column("contact", sa.String(length=30)),
-        sa.Column("leader_id", sa.BigInteger(), sa.ForeignKey("leaders.id", ondelete="SET NULL")),
+        sa.Column("leader_id", sa.Integer(), sa.ForeignKey("leaders.id", ondelete="SET NULL")),
         mysql_charset="utf8mb4",
     )
 
     op.create_table(
         "pickups",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("order_id", sa.BigInteger(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("order_id", sa.Integer(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, unique=True),
         sa.Column("qrcode", sa.String(length=64), nullable=False),
         sa.Column("picked_at", sa.DateTime(timezone=True)),
-        sa.Column("pickup_point_id", sa.BigInteger(), sa.ForeignKey("pickup_points.id", ondelete="SET NULL")),
+        sa.Column("pickup_point_id", sa.Integer(), sa.ForeignKey("pickup_points.id", ondelete="SET NULL")),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column(
             "updated_at",
@@ -231,9 +231,9 @@ def upgrade() -> None:
 
     op.create_table(
         "commissions",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("leader_id", sa.BigInteger(), sa.ForeignKey("leaders.id", ondelete="CASCADE"), nullable=False, index=True),
-        sa.Column("order_id", sa.BigInteger(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("leader_id", sa.Integer(), sa.ForeignKey("leaders.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("order_id", sa.Integer(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, unique=True),
         sa.Column("amount", sa.Numeric(10, 2), nullable=False),
         sa.Column("settled", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("settled_at", sa.DateTime(timezone=True)),
@@ -250,8 +250,8 @@ def upgrade() -> None:
 
     op.create_table(
         "reviews",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("order_id", sa.BigInteger(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("order_id", sa.Integer(), sa.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True),
         sa.Column("target_type", review_target, nullable=False),
         sa.Column("target_id", sa.BigInteger(), nullable=False),
         sa.Column("rating", sa.Integer(), nullable=False),
@@ -269,8 +269,8 @@ def upgrade() -> None:
 
     op.create_table(
         "alerts",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("product_id", sa.BigInteger(), sa.ForeignKey("products.id", ondelete="SET NULL")),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("product_id", sa.Integer(), sa.ForeignKey("products.id", ondelete="SET NULL")),
         sa.Column("type", alert_type, nullable=False),
         sa.Column("message", sa.String(length=255), nullable=False),
         sa.Column("handled", sa.Boolean(), nullable=False, server_default=sa.false()),
@@ -288,8 +288,8 @@ def upgrade() -> None:
 
     op.create_table(
         "audit_logs",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
-        sa.Column("actor_id", sa.BigInteger(), sa.ForeignKey("users.id", ondelete="SET NULL")),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column("actor_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL")),
         sa.Column("action", sa.String(length=50), nullable=False),
         sa.Column("entity", sa.String(length=50), nullable=False),
         sa.Column("entity_id", sa.BigInteger(), nullable=False),
