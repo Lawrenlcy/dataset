@@ -10,9 +10,22 @@ class PickupPointRead(BaseModel):
     name: str
     address: str
     contact: Optional[str] = None
+    leader_id: Optional[int] = None
 
     class Config:
         from_attributes = True
+
+
+class PickupPointCreate(BaseModel):
+    name: str
+    address: str
+    contact: Optional[str] = None
+
+
+class PickupPointUpdate(BaseModel):
+    name: Optional[str] = None
+    address: Optional[str] = None
+    contact: Optional[str] = None
 
 
 class PickupRead(BaseModel):

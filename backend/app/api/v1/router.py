@@ -8,8 +8,10 @@ from app.api.v1 import (
     group_events,
     leaders,
     orders,
-    reviews,
+    pickup_points,
     pickups,
+    reviews,
+    scheduler,
     users,
 )
 
@@ -28,8 +30,10 @@ router.include_router(catalog.router)
 router.include_router(group_events.router)
 router.include_router(leaders.router)
 router.include_router(orders.router)
-router.include_router(reviews.router)
+router.include_router(pickup_points.router)
 router.include_router(pickups.router)
+router.include_router(reviews.router)
+router.include_router(scheduler.router)
 router.include_router(users.router)
 
 

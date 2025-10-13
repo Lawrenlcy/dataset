@@ -41,21 +41,64 @@ async def categories(session: AsyncSession = Depends(get_db)) -> list[CategoryRe
 
 
 @router.get("/products", response_model=list[ProductListItem])
-async def products(session: AsyncSession = Depends(get_db)) -> list[ProductListItem]:
-    products_data = await list_products(session)
+async def products(
+    search: str | None = None,
+    category_id: int | None = None,
+    leader_id: int | None = None,
+    status: str | None = None,
+    session: AsyncSession = Depends(get_db)
+) -> list[ProductListItem]:
+    """
+    获取商品列表，支持搜索和筛选
+    - search: 按商品名称搜索
+    - category_id: 按分类ID筛选
+    - leader_id: 按团长ID筛选
+    - status: 按状态筛选 (on/off)
+    """
+    from sqlalchemy import select
+    from app.models.catalog import Product as ProductModel, ProductStatus
+    
+    query = select(ProductModel)
+    
+    # 搜索条件
+    if search:
+        query = query.where(ProductModel.name.contains(search))
+    
+    # 分类筛选
+    if category_id is not None:
+        query = query.where(ProductModel.category_id == category_id)
+    
+    # 团长筛选
+    if leader_id is not None:
+        query = query.where(ProductModel.leader_id == leader_id)
+    
+    # 状态筛选
+    if status:
+        try:
+            status_enum = ProductStatus(status)
+            query = query.where(ProductModel.status == status_enum)
+        except ValueError:
+            pass  # 忽略无效的状态值
+    else:
+        # 默认只显示上架商品
+        query = query.where(ProductModel.status == ProductStatus.ON)
+    
+    result = await session.execute(query)
+    products_data = result.scalars().all()
+    
     product_ids = [item.id for item in products_data]
     inventories = await get_inventory_snapshot(session, product_ids)
     inventory_map = {inventory.product_id: inventory for inventory in inventories}
 
-    result: list[ProductListItem] = []
+    result_list: list[ProductListItem] = []
     for product in products_data:
         product_read = ProductRead.model_validate(product)
         product_schema = ProductListItem(**product_read.model_dump())
         inventory = inventory_map.get(product.id)
         if inventory:
             product_schema.inventory = InventoryRead.model_validate(inventory)
-        result.append(product_schema)
-    return result
+        result_list.append(product_schema)
+    return result_list
 
 
 @router.post("/categories", response_model=CategoryRead, status_code=status.HTTP_201_CREATED)
