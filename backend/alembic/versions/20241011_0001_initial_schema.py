@@ -22,7 +22,8 @@ def upgrade() -> None:
     user_role = sa.Enum("admin", "leader", "user", name="user_role")
     product_status = sa.Enum("on", "off", name="product_status")
     group_status = sa.Enum("待成团", "已成团", "已失效", name="group_status")
-    order_status = sa.Enum("待成团", "已成团", "已取件", "已取消", name="order_status")
+    order_status = sa.Enum("待支付", "待成团", "已成团", "待取件", "已取件", "交易成功", "已取消", name="order_status")
+    leader_status = sa.Enum("PENDING", "APPROVED", "REJECTED", name="leader_status")
     review_target = sa.Enum("product", "leader", name="review_target")
     alert_type = sa.Enum("stock_low", "timeout", "custom", name="alert_type")
 
@@ -76,6 +77,7 @@ def upgrade() -> None:
         "products",
         sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
         sa.Column("category_id", sa.BigInteger(), sa.ForeignKey("categories.id", ondelete="SET NULL")),
+        sa.Column("leader_id", sa.BigInteger(), sa.ForeignKey("leaders.id", ondelete="SET NULL")),
         sa.Column("name", sa.String(length=100), nullable=False),
         sa.Column("cover_url", sa.String(length=255)),
         sa.Column("price", sa.Numeric(10, 2), nullable=False),
@@ -96,9 +98,12 @@ def upgrade() -> None:
         "leaders",
         sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
         sa.Column("user_id", sa.BigInteger(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column("name", sa.String(length=50), nullable=False),
         sa.Column("id_card", sa.String(length=32), nullable=False),
         sa.Column("verified", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("status", leader_status, nullable=False, server_default="PENDING"),
         sa.Column("bank_account", sa.String(length=64)),
+        sa.Column("commission_rate", sa.Numeric(5, 2), nullable=False, server_default="5.00"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column(
             "updated_at",
