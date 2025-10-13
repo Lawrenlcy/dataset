@@ -5,7 +5,7 @@ from app.core.deps import get_current_active_user
 from app.db.session import get_db
 from app.models.user import User, UserRole
 from app.models.leader import LeaderStatus
-from app.schemas.leader import LeaderApplicationRequest, LeaderRead, LeaderReviewRequest
+from app.schemas.leader import LeaderApplicationRequest, LeaderCommissionUpdate, LeaderRead, LeaderReviewRequest
 from app.services.leader_service import (
     apply_for_leader,
     get_leader_by_user_id,
@@ -95,4 +95,34 @@ async def leader_review(
         entity_id=leader.id,
         payload={"status": leader.status.value},
     )
+    return LeaderRead.model_validate(leader)
+
+
+@router.put("/{leader_id}/commission", response_model=LeaderRead)
+async def update_leader_commission(
+    leader_id: int,
+    payload: LeaderCommissionUpdate,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> LeaderRead:
+    _ensure_admin(current_user)
+    
+    from app.models.leader import Leader
+    leader = await session.get(Leader, leader_id)
+    if not leader:
+        raise HTTPException(status_code=404, detail="Leader not found")
+    
+    leader.commission_rate = payload.commission_rate
+    await session.commit()
+    await session.refresh(leader)
+    
+    await log_action(
+        session,
+        actor_id=current_user.id,
+        action="commission_updated",
+        entity="leader",
+        entity_id=leader.id,
+        payload={"commission_rate": str(payload.commission_rate)},
+    )
+    
     return LeaderRead.model_validate(leader)

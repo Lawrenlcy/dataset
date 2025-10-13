@@ -46,6 +46,7 @@ class ProductBase(BaseModel):
 
 class ProductRead(ProductBase):
     id: int
+    leader_id: Optional[int] = None
 
     class Config:
         from_attributes = True

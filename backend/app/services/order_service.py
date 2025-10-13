@@ -151,12 +151,14 @@ async def create_group_order(
 
 
 async def _lock_order(session: AsyncSession, order_id: int) -> Order | None:
+    from app.models.leader import Leader
     query = (
         select(Order)
         .options(
             selectinload(Order.items),
             selectinload(Order.pickup).selectinload(Pickup.pickup_point),
             selectinload(Order.event).selectinload(GroupEvent.product).selectinload(Product.inventory),
+            selectinload(Order.event).selectinload(GroupEvent.leader),
         )
         .where(Order.id == order_id)
         .with_for_update()
@@ -272,7 +274,7 @@ async def confirm_pickup(
     order_id: int,
     qrcode: str,
 ) -> Order:
-    """确认取件，需要提供正确的提货码"""
+    """确认取件，需要提供正确的提货码，并自动计算团长提成"""
     order = await _lock_order(session, order_id)
     if not order:
         raise ValueError("Order not found")
@@ -285,6 +287,28 @@ async def confirm_pickup(
     
     order.status = OrderStatus.PICKED
     order.pickup.picked_at = datetime.now(timezone.utc)
+    
+    # 自动计算团长提成
+    if order.event and order.event.leader:
+        from app.models.groupbuy import Commission
+        from decimal import Decimal
+        
+        # 检查是否已经创建过提成记录
+        existing_commission_query = select(Commission).where(Commission.order_id == order.id)
+        existing_result = await session.execute(existing_commission_query)
+        existing_commission = existing_result.scalar_one_or_none()
+        
+        if not existing_commission:
+            leader = order.event.leader
+            commission_amount = order.total_amount * leader.commission_rate
+            
+            commission = Commission(
+                leader_id=leader.id,
+                order_id=order.id,
+                amount=commission_amount,
+                settled=False,
+            )
+            session.add(commission)
     
     await session.flush()
     await session.refresh(order, attribute_names=["items", "pickup"])

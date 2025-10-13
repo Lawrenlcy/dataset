@@ -1,7 +1,8 @@
+from decimal import Decimal
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import Boolean, Enum as SAEnum, ForeignKey, String
+from sqlalchemy import Boolean, Enum as SAEnum, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TableNameMixin, TimestampMixin
@@ -25,5 +26,6 @@ class Leader(TableNameMixin, TimestampMixin, Base):
         SAEnum(LeaderStatus, name="leader_status"), default=LeaderStatus.PENDING, nullable=False
     )
     bank_account: Mapped[Optional[str]] = mapped_column(String(64))
+    commission_rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=Decimal("0.0500"), nullable=False)
 
     user = relationship("User", back_populates="leader", lazy="joined")

@@ -122,10 +122,17 @@ async def create_product_endpoint(
     # 允许管理员和团长创建商品
     if current_user.role not in (UserRole.ADMIN, UserRole.LEADER):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin or Leader only")
+    
+    # 如果是团长创建，自动设置leader_id
+    leader_id = None
+    if current_user.role == UserRole.LEADER and current_user.leader:
+        leader_id = current_user.leader.id
+    
     product = await create_product(
         session,
         name=payload.name,
         category_id=payload.category_id,
+        leader_id=leader_id,
         cover_url=payload.cover_url,
         price=payload.price,
         group_price=payload.group_price,
@@ -156,13 +163,30 @@ async def update_product_endpoint(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ) -> ProductListItem:
-    _ensure_admin(current_user)
+    # 允许管理员编辑所有商品，团长只能编辑自己的商品
+    if current_user.role not in (UserRole.ADMIN, UserRole.LEADER):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin or Leader only")
+    
+    # 检查商品归属
+    from sqlalchemy import select
+    from app.models.catalog import Product as ProductModel
+    result = await session.execute(select(ProductModel).where(ProductModel.id == product_id))
+    existing_product = result.scalar_one_or_none()
+    if not existing_product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    
+    # 如果是团长，只能编辑自己的商品
+    if current_user.role == UserRole.LEADER:
+        if not current_user.leader or existing_product.leader_id != current_user.leader.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Can only edit own products")
+    
     try:
         product = await update_product(
             session,
             product_id,
             name=payload.name,
             category_id=payload.category_id,
+            leader_id=payload.leader_id if current_user.role == UserRole.ADMIN else None,
             cover_url=payload.cover_url,
             price=payload.price,
             group_price=payload.group_price,

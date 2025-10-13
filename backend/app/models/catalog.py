@@ -31,6 +31,7 @@ class Product(TableNameMixin, TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     category_id: Mapped[Optional[int]] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"))
+    leader_id: Mapped[Optional[int]] = mapped_column(ForeignKey("leaders.id", ondelete="SET NULL"), index=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     cover_url: Mapped[Optional[str]] = mapped_column(String(255))
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
@@ -38,6 +39,7 @@ class Product(TableNameMixin, TimestampMixin, Base):
     status: Mapped[ProductStatus] = mapped_column(SAEnum(ProductStatus, name="product_status"), default=ProductStatus.ON, nullable=False)
 
     category = relationship("Category", backref="products")
+    leader = relationship("Leader", backref="products")
     inventory = relationship("Inventory", back_populates="product", uselist=False)
 
 

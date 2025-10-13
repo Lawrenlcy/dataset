@@ -72,6 +72,7 @@ async def create_product(
     *,
     name: str,
     category_id: Optional[int],
+    leader_id: Optional[int] = None,
     cover_url: Optional[str],
     price: Decimal,
     group_price: Decimal,
@@ -82,6 +83,7 @@ async def create_product(
     product = Product(
         name=name,
         category_id=category_id,
+        leader_id=leader_id,
         cover_url=cover_url,
         price=price,
         group_price=group_price,
@@ -109,6 +111,7 @@ async def update_product(
     *,
     name: Optional[str] = None,
     category_id: Optional[int] = None,
+    leader_id: Optional[int] = None,
     cover_url: Optional[str] = None,
     price: Optional[Decimal] = None,
     group_price: Optional[Decimal] = None,
@@ -126,6 +129,8 @@ async def update_product(
         product.name = name
     if category_id is not None:
         product.category_id = category_id
+    if leader_id is not None:
+        product.leader_id = leader_id
     if cover_url is not None:
         product.cover_url = cover_url
     if price is not None:

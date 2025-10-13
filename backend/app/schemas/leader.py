@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -20,6 +21,7 @@ class LeaderRead(BaseModel):
     bank_account: Optional[str]
     verified: bool
     status: LeaderStatus
+    commission_rate: Decimal
     created_at: datetime
     updated_at: datetime
 
@@ -30,4 +32,8 @@ class LeaderReviewRequest(BaseModel):
     approved: bool
 
 
-__all__ = ["LeaderApplicationRequest", "LeaderRead", "LeaderReviewRequest"]
+class LeaderCommissionUpdate(BaseModel):
+    commission_rate: Decimal = Field(ge=0, le=1, description="Commission rate (0-1, e.g., 0.05 for 5%)")
+
+
+__all__ = ["LeaderApplicationRequest", "LeaderRead", "LeaderReviewRequest", "LeaderCommissionUpdate"]
