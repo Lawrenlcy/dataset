@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_active_user
@@ -23,6 +23,7 @@ from app.services.catalog_service import (
     update_category,
     update_product,
 )
+from app.services.recommendation_service import recommend_for_you
 from app.services.audit_service import log_action
 
 
@@ -38,6 +39,22 @@ def _ensure_admin(user: User) -> None:
 async def categories(session: AsyncSession = Depends(get_db)) -> list[CategoryRead]:
     data = await list_categories(session)
     return [CategoryRead.model_validate(item) for item in data]
+
+
+@router.get("/recommendations")
+async def get_recommendations(
+    limit: int = Query(default=10, ge=1, le=50),
+    session: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_current_active_user, use_cache=False),
+):
+    """
+    获取个性化推荐商品
+    - 登录用户：基于购买历史和分类偏好推荐
+    - 未登录用户：返回热门商品
+    """
+    user_id = current_user.id if current_user else None
+    recommendations = await recommend_for_you(session, user_id, limit)
+    return {"recommendations": recommendations}
 
 
 @router.get("/products", response_model=list[ProductListItem])

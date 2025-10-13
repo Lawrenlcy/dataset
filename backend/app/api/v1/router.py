@@ -7,6 +7,7 @@ from app.api.v1 import (
     catalog,
     group_events,
     leaders,
+    members,
     orders,
     pickup_points,
     pickups,
@@ -29,6 +30,7 @@ router.include_router(analytics.router)
 router.include_router(catalog.router)
 router.include_router(group_events.router)
 router.include_router(leaders.router)
+router.include_router(members.router)
 router.include_router(orders.router)
 router.include_router(pickup_points.router)
 router.include_router(pickups.router)
