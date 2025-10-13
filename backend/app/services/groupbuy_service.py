@@ -24,21 +24,12 @@ def _base_event_query() -> Select[
 
 
 async def list_active_group_events(session: AsyncSession) -> Sequence[GroupEvent]:
-    try:
-        query = _base_event_query().where(
-            GroupEvent.status == GroupStatus.PENDING,
-            GroupEvent.end_at >= func.now(),
-        )
-        result = await session.execute(query)
-        return result.scalars().all()
-    except Exception as e:
-        # 如果关联加载失败，尝试简单查询
-        query = select(GroupEvent).where(
-            GroupEvent.status == GroupStatus.PENDING,
-            GroupEvent.end_at >= func.now(),
-        ).order_by(GroupEvent.end_at)
-        result = await session.execute(query)
-        return result.scalars().all()
+    query = _base_event_query().where(
+        GroupEvent.status == GroupStatus.PENDING,
+        GroupEvent.end_at >= func.now(),
+    )
+    result = await session.execute(query)
+    return result.scalars().all()
 
 
 async def get_group_event_by_id(session: AsyncSession, event_id: int) -> GroupEvent | None:
