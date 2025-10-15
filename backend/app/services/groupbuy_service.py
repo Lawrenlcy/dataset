@@ -19,15 +19,25 @@ def _base_event_query() -> Select[
             selectinload(GroupEvent.product),
             selectinload(GroupEvent.leader).selectinload(Leader.user),
         )
-        .order_by(GroupEvent.end_at)
+        # 使用随机排序，避免总是同一个团长的活动靠前
+        .order_by(func.random())
     )
 
 
-async def list_active_group_events(session: AsyncSession) -> Sequence[GroupEvent]:
+async def list_active_group_events(
+    session: AsyncSession, 
+    leader_id: int | None = None
+) -> Sequence[GroupEvent]:
+    """列出所有活跃的拼团活动（待成团和已成团）"""
     query = _base_event_query().where(
-        GroupEvent.status == GroupStatus.PENDING,
+        GroupEvent.status.in_([GroupStatus.PENDING, GroupStatus.SUCCESS]),  # 包含待成团和已成团
         GroupEvent.end_at >= func.now(),
     )
+    
+    # 如果指定了团长ID，只返回该团长的活动
+    if leader_id is not None:
+        query = query.where(GroupEvent.leader_id == leader_id)
+    
     result = await session.execute(query)
     return result.scalars().all()
 

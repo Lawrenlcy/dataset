@@ -68,7 +68,7 @@ async def _create_sample_data(session):
         status=GroupStatus.PENDING,
     )
     session.add(event)
-    pickup_point = PickupPoint(leader_id=leader.id, name="社区自提点", address="人民路1号", contact="13800000000")
+    pickup_point = PickupPoint(leader_id=leader.id, name="社区自提点", address="人民路1号")
     session.add(pickup_point)
     await session.commit()
     return event, pickup_point

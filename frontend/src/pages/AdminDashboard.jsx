@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, Package, Users, TrendingUp, AlertTriangle, Check, X, ShoppingCart, User, LogOut, UserCheck } from 'lucide-react';
+import { Bell, Package, Users, TrendingUp, AlertTriangle, Check, X, ShoppingCart, User, LogOut, UserCheck, ArrowLeft, Eye } from 'lucide-react';
 import { BrutButton, BrutTag, KpiCard, Panel, BrutInput, TOKENS } from '../components/BrutUI';
-import { groupEventApi, orderApi, authApi, leaderApi } from '../utils/api';
+import { groupEventApi, orderApi, authApi, leaderApi, alertApi } from '../utils/api';
 
 export default function AdminDashboard() {
   const [auth, setAuth] = useState(null);
@@ -10,12 +10,7 @@ export default function AdminDashboard() {
   const [loginMessage, setLoginMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const [alerts, setAlerts] = useState([
-    { id: 1, product: '有机西红柿', stock: 8, threshold: 10, status: 'pending' },
-    { id: 2, product: '新鲜鸡蛋', stock: 5, threshold: 15, status: 'pending' },
-    { id: 3, product: '纯牛奶', stock: 3, threshold: 20, status: 'pending' },
-  ]);
-
+  const [alerts, setAlerts] = useState([]);
   const [events, setEvents] = useState([]);
   const [stats, setStats] = useState({
     activeEvents: 0,
@@ -25,11 +20,18 @@ export default function AdminDashboard() {
   });
   const [leaderApplications, setLeaderApplications] = useState([]);
   const [showLeaderReview, setShowLeaderReview] = useState(false);
+  
+  // 详情弹窗状态
+  const [showActiveEventsDetail, setShowActiveEventsDetail] = useState(false);
+  const [showTodayOrdersDetail, setShowTodayOrdersDetail] = useState(false);
+  const [showWeekRevenueDetail, setShowWeekRevenueDetail] = useState(false);
+  const [showLowStockDetail, setShowLowStockDetail] = useState(false);
 
   useEffect(() => {
     if (auth?.token) {
       loadEvents();
       loadLeaderApplications();
+      loadAlerts();
     }
   }, [auth]);
 
@@ -38,12 +40,26 @@ export default function AdminDashboard() {
     try {
       const data = await groupEventApi.list(auth.token);
       setEvents(data);
-      setStats({
-        activeEvents: data.filter(e => e.status === '待成团').length,
-        todayOrders: data.reduce((sum, e) => sum + e.current_qty, 0),
-        weekRevenue: data.reduce((sum, e) => sum + (e.current_qty * e.product?.group_price || 0), 0),
-        lowStockItems: alerts.filter(a => a.status === 'pending').length,
-      });
+      
+      // 计算今日订单数（今天创建的订单）
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayEvents = data.filter(e => new Date(e.created_at) >= today);
+      const todayOrders = todayEvents.reduce((sum, e) => sum + e.current_qty, 0);
+      
+      // 计算本周销售额（本周创建的订单）
+      const weekStart = new Date();
+      weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+      weekStart.setHours(0, 0, 0, 0);
+      const weekEvents = data.filter(e => new Date(e.created_at) >= weekStart);
+      const weekRevenue = weekEvents.reduce((sum, e) => sum + (e.current_qty * (e.product?.group_price || 0)), 0);
+      
+      setStats(prev => ({
+        ...prev,
+        activeEvents: data.filter(e => e.status === 'pending').length,
+        todayOrders,
+        weekRevenue,
+      }));
     } catch (err) {
       console.error('加载拼单活动失败:', err);
     }
@@ -56,6 +72,20 @@ export default function AdminDashboard() {
       setLeaderApplications(data);
     } catch (err) {
       console.error('加载团长申请失败:', err);
+    }
+  };
+
+  const loadAlerts = async () => {
+    if (!auth?.token) return;
+    try {
+      const data = await alertApi.list(auth.token);
+      setAlerts(data);
+      setStats(prev => ({
+        ...prev,
+        lowStockItems: data.filter(a => !a.handled).length,
+      }));
+    } catch (err) {
+      console.error('加载库存预警失败:', err);
     }
   };
 
@@ -83,10 +113,15 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleAlert = (id, action) => {
-    setAlerts(alerts.map(alert => 
-      alert.id === id ? { ...alert, status: action } : alert
-    ));
+  const handleAlert = async (id) => {
+    if (!auth?.token) return;
+    try {
+      await alertApi.handle(id, auth.token);
+      await loadAlerts();
+      setLoginMessage('预警已处理');
+    } catch (err) {
+      setLoginMessage(`处理预警失败: ${err.message}`);
+    }
   };
 
   const getEventStatus = (event) => {
@@ -112,8 +147,14 @@ export default function AdminDashboard() {
   // 如果未登录，显示登录界面
   if (!auth) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center p-8">
-        <div className="max-w-md w-full">
+      <div className="min-h-screen bg-white p-8">
+        <div className="flex justify-end mb-4">
+          <BrutButton variant="secondary" onClick={() => window.location.href = '/user'}>
+            <ArrowLeft size={16} className="inline mr-2" />
+            返回用户中心
+          </BrutButton>
+        </div>
+        <div className="max-w-md w-full mx-auto">
           <Panel title="管理员登录" headerColor={TOKENS.danger}>
             <div className="mb-4">
               <p className="text-sm mb-4">请使用管理员账号登录</p>
@@ -162,22 +203,26 @@ export default function AdminDashboard() {
             <p className="text-sm font-bold">社区团购拼单系统 v1.0</p>
           </div>
           <div className="flex items-center gap-4">
-            <BrutButton variant="secondary" onClick={() => window.location.href = '/user'}>
-              返回用户中心
+            <BrutButton 
+              onClick={() => setShowLeaderReview(!showLeaderReview)}
+              className="py-2 px-4"
+            >
+              <UserCheck size={16} className="inline mr-2" />
+              团长审核 {leaderApplications.length > 0 && `(${leaderApplications.length})`}
             </BrutButton>
             <div className={`p-3 ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowSm} bg-white relative hover:shadow-[6px_6px_0_0_#000] transition-all cursor-pointer`}>
               <Bell size={24} />
               <span className={`absolute -top-1 -right-1 w-5 h-5 bg-red-400 ${TOKENS.borderThin} ${TOKENS.radius} flex items-center justify-center text-xs font-black`}>
-                {alerts.filter(a => a.status === 'pending').length}
+                {alerts.filter(a => !a.handled).length}
               </span>
             </div>
             <div className={`px-4 py-3 ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowSm} bg-white font-bold flex items-center gap-2`}>
               <User size={20} />
               {phone}
             </div>
-            <BrutButton variant="secondary" onClick={() => setAuth(null)} className="py-2 px-4">
-              <LogOut size={16} className="inline mr-2" />
-              登出
+            <BrutButton variant="secondary" onClick={() => window.location.href = '/user'} className="py-2 px-4">
+              <ArrowLeft size={16} className="inline mr-2" />
+              返回用户中心
             </BrutButton>
           </div>
         </div>
@@ -185,185 +230,151 @@ export default function AdminDashboard() {
 
       {/* KPI Grid */}
       <div className="grid grid-cols-4 gap-6 mb-8">
-        <KpiCard
-          icon={Package}
-          label="活跃拼单"
-          value={stats.activeEvents}
-          trend="+12%"
-          color={TOKENS.accentYellow}
-        />
-        <KpiCard
-          icon={Users}
-          label="今日参团"
-          value={stats.todayOrders}
-          trend="+8%"
-          color={TOKENS.accentCyan}
-        />
-        <KpiCard
-          icon={TrendingUp}
-          label="本周销售额"
-          value={`¥${(stats.weekRevenue / 1000).toFixed(1)}K`}
-          trend="+15%"
-          color={TOKENS.accentGreen}
-        />
-        <KpiCard
-          icon={AlertTriangle}
-          label="库存预警"
-          value={stats.lowStockItems}
-          color={TOKENS.danger}
-        />
+        <div onClick={() => setShowActiveEventsDetail(true)} className="cursor-pointer">
+          <KpiCard
+            icon={Package}
+            label="活跃拼单"
+            value={stats.activeEvents}
+            color={TOKENS.accentYellow}
+          />
+        </div>
+        <div onClick={() => setShowTodayOrdersDetail(true)} className="cursor-pointer">
+          <KpiCard
+            icon={Users}
+            label="今日参团"
+            value={stats.todayOrders}
+            color={TOKENS.accentCyan}
+          />
+        </div>
+        <div onClick={() => setShowWeekRevenueDetail(true)} className="cursor-pointer">
+          <KpiCard
+            icon={TrendingUp}
+            label="本周销售额"
+            value={`¥${(stats.weekRevenue / 1000).toFixed(1)}K`}
+            color={TOKENS.accentGreen}
+          />
+        </div>
+        <div onClick={() => setShowLowStockDetail(true)} className="cursor-pointer">
+          <KpiCard
+            icon={AlertTriangle}
+            label="库存预警"
+            value={stats.lowStockItems}
+            color={TOKENS.danger}
+          />
+        </div>
       </div>
 
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-3 gap-6 mb-8">
-        {/* Alerts Panel */}
-        <div className="col-span-2">
-          <Panel 
-            title="库存预警"
-            actions={
-              <BrutButton variant="secondary" className="py-2 px-4 text-xs">
-                查看全部
-              </BrutButton>
-            }
-          >
+      {/* Alerts Panel */}
+      <div className="mb-8">
+        <Panel 
+          title="库存预警"
+          actions={
+            <BrutButton variant="secondary" className="py-2 px-4 text-xs" onClick={() => setShowLowStockDetail(true)}>
+              查看全部
+            </BrutButton>
+          }
+        >
+          {alerts.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">
+              暂无库存预警
+            </div>
+          ) : (
             <div className="space-y-3">
-              {alerts.map(alert => (
+              {alerts.slice(0, 5).map(alert => (
                 <div
                   key={alert.id}
-                  className={`flex items-center justify-between p-4 ${TOKENS.borderThin} ${TOKENS.radius} ${alert.status === 'pending' ? 'bg-white' : 'bg-gray-100 opacity-60'}`}
+                  className={`flex items-center justify-between p-4 ${TOKENS.borderThin} ${TOKENS.radius} ${!alert.handled ? 'bg-white' : 'bg-gray-100 opacity-60'}`}
                 >
                   <div className="flex items-center gap-4 flex-1">
                     <AlertTriangle size={20} className="text-black" />
                     <div>
-                      <div className="font-bold text-sm">{alert.product}</div>
-                      <div className="font-mono text-xs mt-1">
-                        当前库存: <span className="font-black">{alert.stock}</span> / 阈值: {alert.threshold}
+                      <div className="font-bold text-sm">{alert.product?.name || '未知商品'}</div>
+                      <div className="font-mono text-xs mt-1 text-gray-600">
+                        {alert.message}
                       </div>
                     </div>
                   </div>
-                  {alert.status === 'pending' ? (
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => handleAlert(alert.id, 'resolved')}
-                        className={`p-2 bg-cyan-200 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all ${TOKENS.focus}`}
-                      >
-                        <Check size={16} />
-                      </button>
-                      <button
-                        onClick={() => handleAlert(alert.id, 'dismissed')}
-                        className={`p-2 bg-white ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all ${TOKENS.focus}`}
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
+                  {!alert.handled ? (
+                    <button
+                      onClick={() => handleAlert(alert.id)}
+                      className={`p-2 bg-cyan-200 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all ${TOKENS.focus}`}
+                      title="标记已处理"
+                    >
+                      <Check size={16} />
+                    </button>
                   ) : (
                     <BrutTag color="cyan">已处理</BrutTag>
                   )}
                 </div>
               ))}
             </div>
-          </Panel>
-        </div>
-
-        {/* Quick Actions */}
-        <div>
-          <Panel title="快速操作">
-            <div className="space-y-3">
-              <BrutButton className="w-full" onClick={() => window.location.href = '/leader'}>新增商品</BrutButton>
-              <BrutButton 
-                variant="secondary" 
-                className="w-full"
-                onClick={() => setShowLeaderReview(!showLeaderReview)}
-              >
-                团长审核 {leaderApplications.length > 0 && `(${leaderApplications.length})`}
-              </BrutButton>
-              <BrutButton variant="secondary" className="w-full">销量统计</BrutButton>
-              <BrutButton variant="secondary" className="w-full">数据导出</BrutButton>
-            </div>
-          </Panel>
-        </div>
+          )}
+        </Panel>
       </div>
 
-      {/* Leader Applications Panel */}
+      {/* Leader Applications Modal */}
       {showLeaderReview && (
-        <div className="mb-8">
-          <Panel 
-            title="团长申请审核"
-            actions={
-              <BrutButton 
-                variant="secondary" 
-                className="py-2 px-4 text-xs"
-                onClick={() => setShowLeaderReview(false)}
-              >
-                关闭
-              </BrutButton>
-            }
-          >
-            {leaderApplications.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
-                暂无待审核的团长申请
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {leaderApplications.map(app => (
-                  <div
-                    key={app.id}
-                    className={`p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-white hover:shadow-[6px_6px_0_0_#000] transition-all`}
-                  >
-                    <div className="flex items-start justify-between mb-3">
-                      <div className="flex items-center gap-3">
-                        <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-200`}>
-                          <UserCheck size={24} />
-                        </div>
-                        <div>
-                          <h3 className="font-black text-lg">{app.name}</h3>
-                          <div className="text-sm text-gray-600">
-                            申请人ID: {app.user_id}
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-8 z-50" onClick={() => setShowLeaderReview(false)}>
+          <div className={`bg-white ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowLg} max-w-4xl w-full max-h-[80vh] overflow-auto`} onClick={e => e.stopPropagation()}>
+            <div className={`p-6 ${TOKENS.borderThin} border-t-0 border-l-0 border-r-0 flex items-center justify-between`}>
+              <h2 className="text-2xl font-black uppercase">团长申请审核</h2>
+              <button onClick={() => setShowLeaderReview(false)} className={`p-2 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all`}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              {leaderApplications.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  暂无待审核的团长申请
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {leaderApplications.map(app => (
+                    <div
+                      key={app.id}
+                      className={`p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-white hover:shadow-[6px_6px_0_0_#000] transition-all`}
+                    >
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex items-center gap-3 flex-1">
+                          <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-200`}>
+                            <UserCheck size={24} />
+                          </div>
+                          <div className="flex-1">
+                            <h3 className="font-black text-lg">{app.name}</h3>
+                            <div className="text-sm text-gray-600 mt-1">
+                              手机号: {app.user?.phone || '未知'}
+                            </div>
+                            <div className="text-xs text-gray-500 mt-1">
+                              申请时间: {new Date(app.created_at).toLocaleString()}
+                            </div>
                           </div>
                         </div>
+                        <BrutTag color="yellow">待审核</BrutTag>
                       </div>
-                      <BrutTag color="yellow">待审核</BrutTag>
-                    </div>
-                    
-                    <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-gray-50 mb-3`}>
-                      <div className="grid grid-cols-2 gap-3 text-sm">
-                        <div>
-                          <span className="text-gray-600">身份证号：</span>
-                          <strong>{app.id_card}</strong>
-                        </div>
-                        <div>
-                          <span className="text-gray-600">银行账号：</span>
-                          <strong>{app.bank_account}</strong>
-                        </div>
-                        <div className="col-span-2">
-                          <span className="text-gray-600">申请时间：</span>
-                          <strong>{new Date(app.created_at).toLocaleString()}</strong>
-                        </div>
-                      </div>
-                    </div>
 
-                    <div className="flex gap-2">
-                      <BrutButton
-                        onClick={() => handleLeaderReview(app.id, true)}
-                        className="flex-1"
-                      >
-                        <Check size={16} className="inline mr-2" />
-                        通过申请
-                      </BrutButton>
-                      <BrutButton
-                        variant="secondary"
-                        onClick={() => handleLeaderReview(app.id, false)}
-                        className="flex-1"
-                      >
-                        <X size={16} className="inline mr-2" />
-                        驳回申请
-                      </BrutButton>
+                      <div className="flex gap-2">
+                        <BrutButton
+                          onClick={() => handleLeaderReview(app.id, true)}
+                          className="flex-1"
+                        >
+                          <Check size={16} className="inline mr-2" />
+                          通过申请
+                        </BrutButton>
+                        <BrutButton
+                          variant="secondary"
+                          onClick={() => handleLeaderReview(app.id, false)}
+                          className="flex-1"
+                        >
+                          <X size={16} className="inline mr-2" />
+                          驳回申请
+                        </BrutButton>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Panel>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -416,6 +427,205 @@ export default function AdminDashboard() {
           </table>
         </div>
       </Panel>
+
+      {/* Detail Modals */}
+      {/* Active Events Detail */}
+      {showActiveEventsDetail && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-8 z-50" onClick={() => setShowActiveEventsDetail(false)}>
+          <div className={`bg-white ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowLg} max-w-4xl w-full max-h-[80vh] overflow-auto`} onClick={e => e.stopPropagation()}>
+            <div className={`p-6 ${TOKENS.borderThin} border-t-0 border-l-0 border-r-0 flex items-center justify-between`}>
+              <h2 className="text-2xl font-black uppercase">活跃拼单详情</h2>
+              <button onClick={() => setShowActiveEventsDetail(false)} className={`p-2 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all`}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              {events.filter(e => e.status === 'pending').length === 0 ? (
+                <div className="text-center py-8 text-gray-500">暂无活跃拼单</div>
+              ) : (
+                <div className="space-y-4">
+                  {events.filter(e => e.status === 'pending').map(event => (
+                    <div key={event.id} className={`p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-white hover:shadow-[6px_6px_0_0_#000] transition-all`}>
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-3">
+                          <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-yellow-200`}>
+                            <Package size={24} />
+                          </div>
+                          <div>
+                            <h3 className="font-black text-lg">{event.product?.name || '未知商品'}</h3>
+                            <div className="text-sm text-gray-600">团长: {event.leader?.nickname || `ID ${event.leader_id}`}</div>
+                          </div>
+                        </div>
+                        <BrutTag color="yellow">{getEventStatus(event)}</BrutTag>
+                      </div>
+                      <div className="flex items-center gap-2 mb-2">
+                        <div className={`flex-1 h-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-white overflow-hidden`}>
+                          <div className="h-full bg-black" style={{ width: `${Math.min((event.current_qty / event.required_qty) * 100, 100)}%` }} />
+                        </div>
+                        <span className="font-mono text-sm font-bold">{event.current_qty}/{event.required_qty}</span>
+                      </div>
+                      <div className="text-sm text-gray-600">剩余时间: {getTimeRemaining(event.end_at)}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Today Orders Detail */}
+      {showTodayOrdersDetail && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-8 z-50" onClick={() => setShowTodayOrdersDetail(false)}>
+          <div className={`bg-white ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowLg} max-w-4xl w-full max-h-[80vh] overflow-auto`} onClick={e => e.stopPropagation()}>
+            <div className={`p-6 ${TOKENS.borderThin} border-t-0 border-l-0 border-r-0 flex items-center justify-between`}>
+              <h2 className="text-2xl font-black uppercase">今日参团详情</h2>
+              <button onClick={() => setShowTodayOrdersDetail(false)} className={`p-2 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all`}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              {(() => {
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                const todayEvents = events.filter(e => new Date(e.created_at) >= today);
+                return todayEvents.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">今日暂无参团记录</div>
+                ) : (
+                  <div className="space-y-4">
+                    {todayEvents.map(event => (
+                      <div key={event.id} className={`p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-white hover:shadow-[6px_6px_0_0_#000] transition-all`}>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-cyan-200`}>
+                              <Users size={24} />
+                            </div>
+                            <div>
+                              <h3 className="font-black text-lg">{event.product?.name || '未知商品'}</h3>
+                              <div className="text-sm text-gray-600">参团人数: {event.current_qty} 人</div>
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-black text-lg">¥{((event.product?.group_price || 0) * event.current_qty).toFixed(2)}</div>
+                            <div className="text-sm text-gray-600">{new Date(event.created_at).toLocaleTimeString()}</div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Week Revenue Detail */}
+      {showWeekRevenueDetail && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-8 z-50" onClick={() => setShowWeekRevenueDetail(false)}>
+          <div className={`bg-white ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowLg} max-w-4xl w-full max-h-[80vh] overflow-auto`} onClick={e => e.stopPropagation()}>
+            <div className={`p-6 ${TOKENS.borderThin} border-t-0 border-l-0 border-r-0 flex items-center justify-between`}>
+              <h2 className="text-2xl font-black uppercase">本周销售额详情</h2>
+              <button onClick={() => setShowWeekRevenueDetail(false)} className={`p-2 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all`}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              {(() => {
+                const weekStart = new Date();
+                weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+                weekStart.setHours(0, 0, 0, 0);
+                const weekEvents = events.filter(e => new Date(e.created_at) >= weekStart);
+                const totalRevenue = weekEvents.reduce((sum, e) => sum + (e.current_qty * (e.product?.group_price || 0)), 0);
+                return weekEvents.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">本周暂无销售记录</div>
+                ) : (
+                  <>
+                    <div className={`p-6 ${TOKENS.borderThick} ${TOKENS.radius} bg-green-100 mb-6`}>
+                      <div className="text-center">
+                        <div className="text-sm text-gray-600 mb-2">本周总销售额</div>
+                        <div className="font-black text-4xl">¥{totalRevenue.toFixed(2)}</div>
+                        <div className="text-sm text-gray-600 mt-2">共 {weekEvents.length} 笔订单</div>
+                      </div>
+                    </div>
+                    <div className="space-y-4">
+                      {weekEvents.map(event => (
+                        <div key={event.id} className={`p-4 ${TOKENS.borderThick} ${TOKENS.radius} bg-white hover:shadow-[6px_6px_0_0_#000] transition-all`}>
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} bg-green-200`}>
+                                <TrendingUp size={24} />
+                              </div>
+                              <div>
+                                <h3 className="font-black text-lg">{event.product?.name || '未知商品'}</h3>
+                                <div className="text-sm text-gray-600">单价: ¥{(event.product?.group_price || 0).toFixed(2)} × {event.current_qty}</div>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="font-black text-lg">¥{((event.product?.group_price || 0) * event.current_qty).toFixed(2)}</div>
+                              <div className="text-sm text-gray-600">{new Date(event.created_at).toLocaleDateString()}</div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Low Stock Detail */}
+      {showLowStockDetail && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-8 z-50" onClick={() => setShowLowStockDetail(false)}>
+          <div className={`bg-white ${TOKENS.borderThick} ${TOKENS.radius} ${TOKENS.shadowLg} max-w-4xl w-full max-h-[80vh] overflow-auto`} onClick={e => e.stopPropagation()}>
+            <div className={`p-6 ${TOKENS.borderThin} border-t-0 border-l-0 border-r-0 flex items-center justify-between`}>
+              <h2 className="text-2xl font-black uppercase">库存预警详情</h2>
+              <button onClick={() => setShowLowStockDetail(false)} className={`p-2 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all`}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="p-6">
+              {alerts.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">暂无库存预警</div>
+              ) : (
+                <div className="space-y-4">
+                  {alerts.map(alert => (
+                    <div key={alert.id} className={`p-4 ${TOKENS.borderThick} ${TOKENS.radius} ${!alert.handled ? 'bg-white' : 'bg-gray-100'} hover:shadow-[6px_6px_0_0_#000] transition-all`}>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className={`p-3 ${TOKENS.borderThin} ${TOKENS.radius} ${!alert.handled ? 'bg-red-200' : 'bg-gray-200'}`}>
+                            <AlertTriangle size={24} />
+                          </div>
+                          <div>
+                            <h3 className="font-black text-lg">{alert.product?.name || '未知商品'}</h3>
+                            <div className="text-sm text-gray-600">{alert.message}</div>
+                            <div className="text-xs text-gray-500 mt-1">{new Date(alert.created_at).toLocaleString()}</div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {!alert.handled ? (
+                            <>
+                              <BrutTag color="red">未处理</BrutTag>
+                              <button onClick={() => handleAlert(alert.id)} className={`p-2 bg-cyan-200 ${TOKENS.borderThin} ${TOKENS.radius} hover:shadow-[4px_4px_0_0_#000] transition-all ${TOKENS.focus}`} title="标记已处理">
+                                <Check size={16} />
+                              </button>
+                            </>
+                          ) : (
+                            <BrutTag color="cyan">已处理</BrutTag>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

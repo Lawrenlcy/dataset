@@ -6,7 +6,7 @@ from app.db.session import get_db
 from app.models.user import User, UserRole
 from app.schemas.groupbuy import OrderRead, PayOrderRequest, PickupConfirmRequest
 from app.services.order_query_service import list_orders_by_user
-from app.services.order_service import cancel_order, confirm_pickup, complete_order, pay_order
+from app.services.order_service import cancel_order, confirm_pickup, complete_order, dispatch_order, pay_order
 from app.services.audit_service import log_action
 from app.models.groupbuy import Pickup
 from sqlalchemy.orm import selectinload
@@ -160,6 +160,47 @@ async def confirm_pickup_endpoint(
         session,
         actor_id=current_user.id,
         action="order_picked",
+        entity="order",
+        entity_id=order.id,
+        payload={"status": order.status.value},
+    )
+    return OrderRead.model_validate(order)
+
+
+@router.post("/{order_id}/dispatch", response_model=OrderRead)
+async def dispatch_order_endpoint(
+    order_id: int,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> OrderRead:
+    """团长发货：将已成团订单标记为待取件"""
+    if current_user.role != UserRole.LEADER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only leaders can dispatch orders"
+        )
+    
+    # 获取团长ID
+    from sqlalchemy import select
+    from app.models.leader import Leader
+    result = await session.execute(select(Leader).where(Leader.user_id == current_user.id))
+    leader = result.scalar_one_or_none()
+    
+    if not leader:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Leader profile not found"
+        )
+    
+    try:
+        order = await dispatch_order(session, order_id=order_id, leader_id=leader.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    await log_action(
+        session,
+        actor_id=current_user.id,
+        action="order_dispatched",
         entity="order",
         entity_id=order.id,
         payload={"status": order.status.value},

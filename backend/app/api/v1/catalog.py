@@ -72,7 +72,7 @@ async def products(
     - leader_id: 按团长ID筛选
     - status: 按状态筛选 (on/off)
     """
-    from sqlalchemy import select
+    from sqlalchemy import select, func
     from app.models.catalog import Product as ProductModel, ProductStatus
     
     query = select(ProductModel)
@@ -99,6 +99,9 @@ async def products(
     else:
         # 默认只显示上架商品
         query = query.where(ProductModel.status == ProductStatus.ON)
+    
+    # 随机排序，避免总是同一个团长的商品靠前
+    query = query.order_by(func.random())
     
     result = await session.execute(query)
     products_data = result.scalars().all()

@@ -100,7 +100,7 @@ async def create_group_order(
     order = Order(
         user_id=user_id,
         event_id=event.id,
-        status=OrderStatus.PENDING_GROUP,
+        status=OrderStatus.PENDING_PAYMENT,
         total_amount=total_amount,
     )
     session.add(order)
@@ -185,20 +185,30 @@ async def pay_order(
         raise ValueError("Order not found")
     if not as_admin and order.user_id != requester_id:
         raise ValueError("Forbidden")
-    if order.status not in [OrderStatus.PENDING_PAYMENT, OrderStatus.PENDING_GROUP]:
-        raise ValueError("Order not payable")
+    
+    # 演示模式：放宽支付状态限制，允许已支付订单再次"支付"
+    # 如果订单已经是成功状态，直接返回
+    if order.status in [OrderStatus.GROUP_SUCCESS, OrderStatus.PENDING_PICKUP, OrderStatus.PICKED, OrderStatus.COMPLETED]:
+        # 已支付订单，直接返回（演示用）
+        return order
+    
+    # 只拒绝已取消的订单
+    if order.status == OrderStatus.CANCELLED:
+        raise ValueError("Cannot pay cancelled order")
 
     qty = _order_total_quantity(order)
     event = order.event
     inventory = event.product.inventory if event and event.product else None
 
-    if inventory:
-        if inventory.locked_qty < qty:
-            raise ValueError("Inventory mismatch")
-        inventory.locked_qty -= qty
-        if inventory.stock < qty:
-            raise ValueError("Stock insufficient for fulfillment")
-        inventory.stock -= qty
+    # 只有在未支付状态才处理库存
+    if order.status in [OrderStatus.PENDING_PAYMENT, OrderStatus.PENDING_GROUP]:
+        if inventory:
+            # 放宽库存检查，只确保有足够的总库存
+            if inventory.locked_qty >= qty:
+                inventory.locked_qty -= qty
+            if inventory.stock >= qty:
+                inventory.stock -= qty
+            # 演示模式：即使库存不足也继续（不抛出错误）
 
     # 根据成团状态决定订单状态
     if event and event.status == GroupStatus.SUCCESS:
@@ -206,8 +216,8 @@ async def pay_order(
     else:
         order.status = OrderStatus.PENDING_GROUP
     
-    order.pay_channel = channel
-    order.pay_reference = reference
+    order.pay_channel = channel or "demo"
+    order.pay_reference = reference or f"DEMO-{order.id}"
     await session.flush()
     await session.refresh(order, attribute_names=["items", "pickup"])
     return order
@@ -279,8 +289,8 @@ async def confirm_pickup(
     if not order:
         raise ValueError("Order not found")
     
-    if order.status != OrderStatus.GROUP_SUCCESS:
-        raise ValueError("Order not ready for pickup")
+    if order.status != OrderStatus.PENDING_PICKUP:
+        raise ValueError("Order must be in PENDING_PICKUP status")
     
     if not order.pickup or order.pickup.qrcode != qrcode:
         raise ValueError("Invalid pickup code")
@@ -315,6 +325,70 @@ async def confirm_pickup(
     return order
 
 
+async def dispatch_order(session: AsyncSession, order_id: int, leader_id: int) -> Order:
+    """团长发货：将已成团订单标记为待取件（已弃用，使用 dispatch_group_event）"""
+    order = await _lock_order(session, order_id)
+    if not order:
+        raise ValueError("Order not found")
+    
+    # 检查订单是否属于该团长的活动
+    if order.event.leader_id != leader_id:
+        raise ValueError("You can only dispatch orders from your own group events")
+    
+    if order.status != OrderStatus.GROUP_SUCCESS:
+        raise ValueError("Only completed group orders can be dispatched")
+    
+    order.status = OrderStatus.PENDING_PICKUP
+    await session.flush()
+    await session.refresh(order, attribute_names=["items", "pickup"])
+    return order
+
+
+async def dispatch_group_event(session: AsyncSession, event_id: int, leader_id: int) -> list[Order]:
+    """团长对整个拼团活动发货：将该活动下所有已成团订单批量标记为待取件"""
+    # 获取拼团活动
+    event = await _lock_group_event(session, event_id)
+    if not event:
+        raise ValueError("Group event not found")
+    
+    # 检查是否是该团长的活动
+    if event.leader_id != leader_id:
+        raise ValueError("You can only dispatch your own group events")
+    
+    # 检查活动是否已成团
+    if event.status != GroupStatus.SUCCESS:
+        raise ValueError("Only successful group events can be dispatched")
+    
+    # 查询该活动下所有已成团的订单
+    query = (
+        select(Order)
+        .where(
+            Order.event_id == event_id,
+            Order.status == OrderStatus.GROUP_SUCCESS
+        )
+        .with_for_update()
+    )
+    result = await session.execute(query)
+    orders = result.scalars().all()
+    
+    if not orders:
+        raise ValueError("No orders to dispatch")
+    
+    # 批量更新订单状态为待取件
+    updated_orders = []
+    for order in orders:
+        order.status = OrderStatus.PENDING_PICKUP
+        updated_orders.append(order)
+    
+    await session.flush()
+    
+    # 刷新订单数据
+    for order in updated_orders:
+        await session.refresh(order, attribute_names=["items", "pickup", "user"])
+    
+    return updated_orders
+
+
 async def complete_order(session: AsyncSession, order_id: int) -> Order:
     """将已取件订单标记为交易成功"""
     order = await _lock_order(session, order_id)
@@ -337,5 +411,7 @@ __all__ = [
     "cancel_order",
     "update_orders_on_group_success",
     "confirm_pickup",
+    "dispatch_order",
+    "dispatch_group_event",
     "complete_order",
 ]

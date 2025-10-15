@@ -98,7 +98,6 @@ class PickupPoint(TableNameMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     address: Mapped[str] = mapped_column(String(255), nullable=False)
-    contact: Mapped[Optional[str]] = mapped_column(String(30))
     leader_id: Mapped[Optional[int]] = mapped_column(ForeignKey("leaders.id", ondelete="SET NULL"), index=True)
 
     leader = relationship("Leader", backref="pickup_points")

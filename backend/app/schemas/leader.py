@@ -7,6 +7,15 @@ from pydantic import BaseModel, Field
 from app.models.leader import LeaderStatus
 
 
+class UserBasic(BaseModel):
+    """用户基本信息"""
+    phone: str
+    nickname: Optional[str]
+    
+    class Config:
+        from_attributes = True
+
+
 class LeaderApplicationRequest(BaseModel):
     """团长注册申请（简化版）"""
     name: str = Field(min_length=2, max_length=50, description="团长姓名")
@@ -25,6 +34,7 @@ class LeaderRead(BaseModel):
     commission_rate: Decimal
     created_at: datetime
     updated_at: datetime
+    user: Optional[UserBasic] = None
 
     class Config:
         from_attributes = True

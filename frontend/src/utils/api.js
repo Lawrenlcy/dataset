@@ -66,7 +66,12 @@ export const userApi = {
 };
 
 export const groupEventApi = {
-  list: (token) => apiFetch(`${API_BASE}/group-events`, { token }),
+  list: (token, params = {}) => {
+    const queryParams = new URLSearchParams();
+    if (params.leader_id) queryParams.append('leader_id', params.leader_id);
+    const queryString = queryParams.toString();
+    return apiFetch(`${API_BASE}/group-events${queryString ? `?${queryString}` : ''}`, { token });
+  },
   get: (id, token) => apiFetch(`${API_BASE}/group-events/${id}`, { token }),
   join: (id, { qty, pickup_point_id }, token) =>
     apiFetch(`${API_BASE}/group-events/${id}/join`, {
@@ -84,6 +89,11 @@ export const groupEventApi = {
     apiFetch(`${API_BASE}/group-events/${eventId}/orders`, { token }),
   getPickupPoints: (eventId) =>
     apiFetch(`${API_BASE}/group-events/${eventId}/pickup-points`),
+  dispatch: (eventId, token) =>
+    apiFetch(`${API_BASE}/group-events/${eventId}/dispatch`, {
+      token,
+      method: 'POST',
+    }),
 };
 
 export const orderApi = {
@@ -99,10 +109,28 @@ export const orderApi = {
       token,
       method: 'POST',
     }),
+  dispatch: (id, token) =>
+    apiFetch(`${API_BASE}/orders/${id}/dispatch`, {
+      token,
+      method: 'POST',
+    }),
+  confirmPickup: (id, qrcode, token) =>
+    apiFetch(`${API_BASE}/orders/${id}/confirm-pickup`, {
+      token,
+      method: 'POST',
+      body: { qrcode },
+    }),
 };
 
 export const catalogApi = {
-  list: (token) => apiFetch(`${API_BASE}/catalog/products`, { token }),
+  list: (token, params = {}) => {
+    const queryParams = new URLSearchParams();
+    if (params.leader_id) queryParams.append('leader_id', params.leader_id);
+    if (params.category_id) queryParams.append('category_id', params.category_id);
+    if (params.status) queryParams.append('status', params.status);
+    const queryString = queryParams.toString();
+    return apiFetch(`${API_BASE}/catalog/products${queryString ? `?${queryString}` : ''}`, { token });
+  },
   create: (data, token) =>
     apiFetch(`${API_BASE}/catalog/products`, {
       token,

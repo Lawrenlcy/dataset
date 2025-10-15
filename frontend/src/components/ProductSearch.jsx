@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Search, Plus, Package } from 'lucide-react';
 import { BrutInput, BrutButton, TOKENS } from './BrutUI';
 
-export default function ProductSearch({ onSelect, onCreateNew, auth }) {
+export default function ProductSearch({ onSelect, onCreateNew, auth, products: externalProducts, leaderId }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [products, setProducts] = useState([]);
   const [filteredProducts, setFilteredProducts] = useState([]);
@@ -10,9 +10,14 @@ export default function ProductSearch({ onSelect, onCreateNew, auth }) {
   const [showCreateNew, setShowCreateNew] = useState(false);
   const dropdownRef = useRef(null);
 
+  // 如果父组件传入了商品列表，使用传入的列表
   useEffect(() => {
-    loadProducts();
-  }, []);
+    if (externalProducts && externalProducts.length > 0) {
+      setProducts(externalProducts);
+    } else {
+      loadProducts();
+    }
+  }, [externalProducts]);
 
   useEffect(() => {
     // 点击外部关闭下拉框
@@ -43,7 +48,18 @@ export default function ProductSearch({ onSelect, onCreateNew, auth }) {
 
   const loadProducts = async () => {
     try {
-      const response = await fetch('/api/v1/catalog/products');
+      // 如果有 leaderId，只加载该团长的商品
+      let url = '/api/v1/catalog/products';
+      if (leaderId) {
+        url += `?leader_id=${leaderId}`;
+      }
+      
+      const headers = {};
+      if (auth?.token) {
+        headers.Authorization = `Bearer ${auth.token}`;
+      }
+      
+      const response = await fetch(url, { headers });
       const data = await response.json();
       setProducts(data);
     } catch (err) {
