@@ -1,4 +1,7 @@
-const API_BASE = '/api/v1';
+// 生产环境使用环境变量，开发环境使用代理
+const API_BASE = import.meta.env.VITE_API_BASE_URL 
+  ? `${import.meta.env.VITE_API_BASE_URL}/api/v1`
+  : '/api/v1';
 
 export async function apiFetch(url, { token, method = 'GET', body } = {}) {
   const headers = { 'Content-Type': 'application/json' };
